@@ -18,32 +18,39 @@ ExdexOS/
 │       └── 2026-12-24-exdex-runner.md
 ├── iso/                                   # (Next: Track B) archiso profile (Minimal KDE + linux-zen + Calamares)
 ├── packages/                              # ExdexOS-maintained packages and PKGBUILDs
-│   └── exdex-runner/                      # Track A — Windows .exe/.msi integration & Wine/Proton GUI
-│       ├── pyproject.toml                 # Python packaging (pefile, PySide6-Essentials, pytest)
-│       ├── PKGBUILD                       # Arch Linux package recipe (depends: pyside6, wine, etc.)
+│   └── exdex-runner/                      # Track A — v1.0.0 Windows .exe/.msi integration & Wine/Proton GUI (EN/TR)
+│       ├── pyproject.toml                 # Python packaging (v1.0.0; pefile, PySide6-Essentials, pytest)
+│       ├── PKGBUILD                       # Arch Linux package recipe (stages cleanly in $srcdir, runs check())
+│       ├── exdex-runner.install           # Pacman post_install/upgrade/remove hook (desktop DB + systemd-binfmt)
+│       ├── LICENSE                        # MIT license installed to /usr/share/licenses/exdex-runner/
+│       ├── README.md                      # Package build & installation guide
 │       ├── data/
-│       │   ├── exdex-runner.desktop       # MIME handler for .exe and .msi
-│       │   ├── exdex-manager.desktop      # App Manager desktop entry
-│       │   └── binfmt-exdex-runner.conf   # binfmt_misc rule template for ExdexOS ISO
-│       ├── src/exdex_runner/
+│       │   ├── exdex-runner.desktop       # Bilingual (EN/TR) MIME handler for .exe and .msi
+│       │   ├── exdex-manager.desktop      # Bilingual (EN/TR) App Manager desktop entry
+│       │   └── binfmt-exdex-runner.conf   # binfmt_misc rule for /usr/lib/binfmt.d/
+│       ├── exdex_runner/                  # Flat Python package layout (avoids makepkg src/ collision)
+│       │   ├── __init__.py                # Package version (__version__ = "1.0.0")
 │       │   ├── paths.py                   # XDG dirs (config, data, cache, applications, localized Desktop)
-│       │   ├── models.py                  # Dataclasses: InspectionResult, AppEntry, GlobalSettings, etc.
+│       │   ├── i18n.py                    # English & Turkish localization catalogs and locale auto-detection
+│       │   ├── models.py                  # Dataclasses: InspectionResult, RuntimeInstallation, AppEntry, GlobalSettings
 │       │   ├── profiles.py                # Desktop / Gaming / Low-Spec / Custom presets
 │       │   ├── registry.py                # Atomic JSON persistence for apps.json & settings.json
 │       │   ├── inspector.py               # PE/.msi installer detection & .ico -> .png extraction
 │       │   ├── lnk_parser.py              # Pure-Python Windows MS-SHLLINK (.lnk) parser
 │       │   ├── menu_sync.py               # Start Menu/Desktop .lnk diffing, XDG .desktop sync & cleanup
-│       │   ├── integration.py             # Capability/Proton/DXVK discovery, MIME registration, prefix hardening
+│       │   ├── integration.py             # Named Wine/Proton/DXVK discovery, MIME registration, prefix hardening
 │       │   ├── runner.py                  # Dual-runner (Wine + umu-run), bwrap sandbox, ephemeral runs
 │       │   ├── cli.py                     # exdex-run & exdex-manager CLI entrypoints
 │       │   └── gui/
 │       │       ├── __init__.py            # Proton auto-download confirmation dialog
-│       │       ├── prompt_dialog.py       # Smart double-click Install / Run prompt
-│       │       ├── manager_window.py      # ExdexOS App Manager main window
+│       │       ├── runtime_widgets.py     # Reusable named Wine/Proton dropdown selectors & Browse pickers
+│       │       ├── prompt_dialog.py       # Smart double-click Install / Run prompt (with Wine/Proton picker)
+│       │       ├── manager_window.py      # ExdexOS App Manager main window (quick runtime switcher + live i18n)
 │       │       ├── settings_dialog.py     # 5-tab per-app Wine/Proton/Gaming/Sandbox settings
-│       │       └── preferences_dialog.py  # Global preferences dialog
-│       └── tests/                         # 54 pytest unit & offscreen Qt smoke tests
-└── scripts/                               # (Planned) ISO build, QEMU/KVM testing, and repo publishing scripts
+│       │       └── preferences_dialog.py  # Global preferences dialog (language, default Wine & Proton versions)
+│       └── tests/                         # 72 pytest unit, i18n parity & offscreen Qt smoke tests
+└── scripts/                               # Developer & packaging automation scripts
+    └── build-pkg.sh                       # Builds/installs packages/<name> via makepkg
 ```
 
 ## Directory Responsibilities
@@ -52,13 +59,14 @@ ExdexOS/
 Holds all living architecture docs, approved specs (`docs/specs/`), implementation plans (`docs/plans/`), and chronological setup/session handoff logs (`docs/setup-log.md`).
 
 ### `packages/exdex-runner/`
-Complete v0.1 implementation of Track A. Local dev virtualenv lives at `packages/exdex-runner/.venv` (git-ignored, Python 3.13 + `PySide6-Essentials` + `pefile` + `pytest`).
+Complete **v1.0.0** implementation of Track A, installable directly on Arch Linux / ExdexOS via `makepkg -sic` (or `./scripts/build-pkg.sh exdex-runner --install`). Uses a flat `exdex_runner/` layout so `makepkg`'s `src/` build folder never collides with source files. Local dev virtualenv lives at `packages/exdex-runner/.venv` (git-ignored, Python 3.13 + `PySide6-Essentials` + `pefile` + `pytest`).
 
 ### `iso/` (Track B — Upcoming)
 Will contain the `archiso` profile for ExdexOS:
 - `profiledef.sh` — ISO metadata and permissions
-- `packages.x86_64` — Minimal KDE Plasma, `linux-zen`, `[multilib]`, Calamares, Btrfs/Snapper, Wine/`exdex-runner`
+- `packages.x86_64` — Minimal KDE Plasma, `linux-zen`, `[multilib]`, Calamares, Btrfs/Snapper, English/Turkish locales, Wine/`exdex-runner`
 - `airootfs/` — Overlay filesystem (default configs, MIME associations, `binfmt_misc` rules, Calamares branding)
 
-### `scripts/` (Upcoming)
-Will contain developer automation for building ISOs, booting test VMs in QEMU/KVM, and publishing the `[exdexos]` pacman repository via GitHub Actions.
+### `scripts/`
+Contains developer and packaging automation:
+- `build-pkg.sh` — Builds (and optionally installs with `--install`) any Arch package under `packages/<name>/` via `makepkg`.

@@ -43,7 +43,7 @@ ExdexOS is built on **Arch Linux** with three main pillars:
    - **Portable / Standalone App:** Unpinned *Run Standalone (Temp)* launches in an ephemeral temporary prefix (`~/.cache/exdex/tmp-prefixes/`) deleted on exit; choosing *Add to Search Menu* or *Install to System* copies it into a persistent prefix (`drive_c/ExdexApps/`) and registers it.
    - **Ambiguous `.exe`:** Shows the Smart Prompt offering both *"Install to System"* and *"Run Standalone (Temp)"*.
 4. **Menu & Desktop Integration:** Snapshots/diffs Windows Start Menu and Desktop `.lnk` entries across both `users/<linux-user>` and `users/steamuser` (with `Program Files` `.exe` fallback), extracts icons in pure Python, generates XDG-escaped `.desktop` files under `~/.local/share/applications/` pointing to the resolved `exdex-run` binary, and mirrors Windows Desktop shortcuts onto the user's localized Linux Desktop (`XDG_DESKTOP_DIR`, e.g., `~/Desktop` or `~/Masaüstü`) as executable `.desktop` launchers.
-5. **Customization:** Each app/game exposes a 5-tab settings panel for Wine/Proton runner version, Windows version, DXVK/VKD3D-Proton, DLL overrides, Esync/Fsync/NTSync, `gamemode`/`gamescope`/`mangohud`, custom environment variables, and sandbox folder exceptions.
+5. **Customization:** Each app/game exposes named Wine/Proton runtime selection right in the double-click prompt and App Manager (auto-discovering system Wine versions, Lutris/Heroic/Bottles/ExdexOS/`/opt` Wine builds, and Steam/Flatpak/secondary-library/Heroic/Lutris/System Proton builds with display names from `compatibilitytool.vdf` or `wine --version`), plus a 5-tab settings panel for Wine/Proton runner version, Windows version, DXVK/VKD3D-Proton, DLL overrides, Esync/Fsync/NTSync, `gamemode`/`gamescope`/`mangohud`, custom environment variables, and sandbox folder exceptions.
 
 ---
 
@@ -67,7 +67,17 @@ ExdexOS is built on **Arch Linux** with three main pillars:
 
 ---
 
-## 6. Locked Architecture Decisions
+## 6. Localization Strategy (English & Turkish)
+**English (`en`)** and **Turkish (`tr`)** are the primary first-class languages of ExdexOS:
+- **System & ISO Defaults (Track B):** ExdexOS ISO and Calamares installer will ship with `en_US.UTF-8` and `tr_TR.UTF-8` locales pre-configured, Turkish Q/F and US keyboard layouts ready, and KDE Plasma language packs for both languages.
+- **ExdexOS Native Apps (`exdex-runner` & future tools):**
+  - Pure-Python `i18n.py` catalog architecture with 100% key/placeholder parity verified by automated tests.
+  - Default `language: "auto"` detects Turkish or English automatically from `LC_ALL`/`LC_MESSAGES`/`LANGUAGE`/`LANG`, with instant live switching in **Global Preferences** (`~/.config/exdex/settings.json`).
+  - All system and generated `.desktop` launchers include bilingual `Name[tr]` and `Comment[tr]` metadata and respect localized XDG user directories (e.g., `~/Masaüstü` via `user-dirs.dirs`).
+
+---
+
+## 7. Locked Architecture Decisions
 
 All core architectural choices for ExdexOS v0.1 are now finalized:
 
@@ -80,10 +90,11 @@ All core architectural choices for ExdexOS v0.1 are now finalized:
 | **ExdexOS App & GUI Stack** | Python + PySide6 (Qt 6) | Native KDE Plasma integration, fast 2-person development, strong PE inspection ecosystem (`pefile`). |
 | **Updates & Safety** | Btrfs + Snapper bootable pre-update snapshots + GUI updater | Automatic pre-update snapshots exposed in boot menu for fast rollback; KDE Discover (Flatpak) + lightweight pacman update helper. |
 | **Custom Package Repo (`[exdexos]`)** | GitHub Actions + GitHub Releases / Pages | Automated `PKGBUILD` builds and `repo-add` publishing with zero server maintenance. |
+| **Primary Languages** | English (`en`) & Turkish (`tr`) | Auto-detected from system locale (`LANG`/`LC_ALL`), switchable live in ExdexOS GUI tools and persisted in `~/.config/exdex/settings.json`; `.desktop` entries ship bilingual metadata. |
 
 ---
 
-## 7. Workstreams & Progress
+## 8. Workstreams & Progress
 ExdexOS is split into two independent tracks:
-1. **Track A — `exdex-runner` (Python + PySide6 `.exe` Integration):** **v0.1 Complete & Merged on `main`** (54 passing tests; verified live with Notepad++ installer on Arch/CachyOS + GNOME/Wayland). Remaining work: additional live testing (MSI, portable `.exe`, Proton/gaming titles) and minor polish.
-2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):** **Next up.** Build a minimal bootable ExdexOS ISO testable in QEMU/KVM, then integrate `exdex-runner`, Calamares (Btrfs + Snapper snapshots), daily-driver defaults, and the `[exdexos]` GitHub Actions pacman repository.
+1. **Track A — `exdex-runner` (Python + PySide6 `.exe` Integration):** **v1.0.0 Ready** (72 passing tests; named Wine/Proton discovery & quick selection across all dialogs; full English & Turkish localization; production `PKGBUILD` + `exdex-runner.install` + `scripts/build-pkg.sh`; verified live with Notepad++ installer on Arch/CachyOS + GNOME/Wayland).
+2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):** **Next up.** Build a minimal bootable ExdexOS ISO testable in QEMU/KVM, then integrate `exdex-runner` (`1.0.0`), English/Turkish system locales, Calamares (Btrfs + Snapper snapshots), daily-driver defaults, and the `[exdexos]` GitHub Actions pacman repository.

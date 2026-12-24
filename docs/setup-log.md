@@ -64,6 +64,28 @@ This log documents the chronological steps taken to initialize and configure the
      - Omitted `bwrap --die-with-parent` on detached launches (`wait=False`, `start_new_session=True`) and bound `$XAUTHORITY` read-only so app-menu launches stay alive and XWayland works cleanly on GNOME and KDE.
    - Verified **54/54 pytest tests passing** with zero warnings.
 
+9. **Named Wine & Proton Discovery and Easy Selection (`exdex-runner`)**
+   - Added `RuntimeInstallation` model and `SystemCapabilities` display/lookup helpers (`resolved_wine_runtimes`, `resolved_proton_runtimes`, `describe_runtime`) plus `GlobalSettings.default_wine_binary`.
+   - Added named Wine discovery (`discover_wine_runtimes` probing `wine --version` for system binaries and scanning Lutris, Heroic, Bottles, ExdexOS, local, and `/opt/wine*` builds while skipping Proton dirs) and enriched Proton discovery (`discover_proton_runtimes` reading `display_name` from `compatibilitytool.vdf`, scanning Steam Flatpak, secondary Steam libraries via `libraryfolders.vdf`, Heroic, Lutris, Bottles, ExdexOS, and `/usr/share/steam/compatibilitytools.d`).
+   - Hardened custom Wine execution in `runner.py` (`bwrap` automatically read-only binds non-system Wine runner roots, and `wineboot`/`winecfg`/`wineserver` prefer sibling binaries next to `entry.wine_binary`).
+   - Built reusable `gui/runtime_widgets.py` (`RuntimeSelector` with named dropdown + `Browse...` button + resolved path preview, and unified Wine/Proton dropdown helpers) and wired named runtime selection across `SettingsDialog`, `PreferencesDialog`, `PromptDialog`, and `ManagerWindow` (plus a **Refresh Runtimes** toolbar action).
+   - Verified **66/66 pytest tests passing** under offscreen Qt.
+
+10. **English & Turkish Localization (`exdex-runner`)**
+   - Recorded **English (`en`)** and **Turkish (`tr`)** as the primary languages of ExdexOS in `docs/architecture.md`.
+   - Added `i18n.py` with full English and Turkish translation catalogs, system locale auto-detection (`auto` default), and `GlobalSettings.language` persistence.
+   - Localized all `exdex-runner` UI surfaces (`ManagerWindow` with live `retranslate_ui()`, `PromptDialog`, `SettingsDialog`, `PreferencesDialog` with Language picker, `RuntimeSelector`, `confirm_proton_download`, CLI interactive picker) and added `Name[tr]` / `Comment[tr]` to `.desktop` files.
+   - Removed em dashes from all app UI strings.
+   - Added `tests/conftest.py` and `tests/test_i18n.py` verifying 100% key/placeholder parity and Turkish UI rendering (**71/71 pytest tests passing**).
+
+11. **`exdex-runner` v1.0.0 Bump & Production Arch `PKGBUILD` Setup**
+   - Bumped `exdex-runner` from `0.1.0` to **`1.0.0`** in `pyproject.toml`, `exdex_runner/__init__.py`, `PKGBUILD`, and added `exdex-run --version`.
+   - Moved `packages/exdex-runner/src/exdex_runner/` to flat layout `packages/exdex-runner/exdex_runner/` so `makepkg`'s `${startdir}/src` directory can never collide with or wipe out Python source files during `makepkg -C`.
+   - Hardened `packages/exdex-runner/PKGBUILD` with clean `prepare()` staging in `${srcdir}`, `check()` running `QT_QPA_PLATFORM=offscreen pytest -q`, MIT `LICENSE` installation, `desktop-file-utils` dependency, and `exdex-runner.install` scriptlet (refreshing desktop database and reloading `systemd-binfmt` on live systemd systems).
+   - Fixed `exdex-manager.desktop` categories (`Utility;`) so `desktop-file-validate` passes with zero warnings/hints.
+   - Added `scripts/build-pkg.sh` helper for building/installing ExdexOS packages via `makepkg`, updated `.gitignore` for `packages/*/src/`, and documented English/Turkish primary language policy across `GEMINI.md`, `README.md`, `docs/architecture.md`, and `docs/project-structure.md`.
+   - Verified **72/72 pytest tests passing**, clean `desktop-file-validate`, and valid `makepkg --printsrcinfo`.
+
 ---
 
 ## Session Handoff — Current State & Next Steps

@@ -6,6 +6,7 @@
 ## Locked Tech Stack
 - **Base:** Arch Linux (`x86_64` + `[multilib]`) built via `archiso`
 - **Desktop:** Minimal KDE Plasma (default minimal first, custom configs later)
+- **Primary Languages:** **English (`en`)** and **Turkish (`tr`)** (first-class bilingual support across ExdexOS tools, GUI apps, `.desktop` files, and future ISO/Calamares defaults)
 - **Kernel:** `linux-zen`
 - **Installer:** Calamares (with Btrfs subvolume layout)
 - **ExdexOS Tools & GUI:** Python + PySide6 (Qt 6)
