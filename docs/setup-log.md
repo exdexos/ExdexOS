@@ -93,7 +93,7 @@ This log documents the chronological steps taken to initialize and configure the
      - `profiledef.sh` (`exdexos`, `bios.syslinux` + `uefi.grub`, `zstd` squashfs, explicit non-recursive `file_permissions`), pure-Arch `pacman.conf`, categorized `packages.x86_64` (every Arch package verified against `core`/`extra`/`multilib`), and `linux-zen` GRUB + Syslinux bootloader configs.
      - Declarative `iso/airootfs/`: OS identity applied via self-cleaning `# remove from airootfs!` pacman hook (avoiding `filesystem` package `/usr/lib/os-release` collision), live user `exdex` (`uid=1000`, `sysusers.d/exdex-live.conf` group membership, passwordless `%wheel` sudo), SDDM auto-login into KDE Plasma 6 Wayland (`breeze`), precompiled `en_US.UTF-8` & `tr_TR.UTF-8` locales (`80-exdex-locale-gen.hook`), US + Turkish Q Plasma keyboard layouts (`kxkbrc`), system-wide & user MIME defaults (`.exe`/`.msi` -> `exdex-runner.desktop`, `http`/`https` -> `brave-browser.desktop`), Desktop shortcut for `exdex-manager`, `zram-generator` (`zstd`), Flathub one-shot unit, `pacman-init.service`, and clean pure-Arch live `/etc/pacman.conf`.
    - Added `scripts/build-iso.sh` (non-root `makepkg` + `repo-add` into `iso/local-repo/`, temporary `pacman.conf` injected via `mkarchiso -C` without mutating tracked files, `.sha256` generation) and `scripts/test-iso.sh` (QEMU/KVM UEFI OVMF default + `--bios` + `--dry-run`).
-   - Added `tests/test_live_iso.py` (16 automated verification checks) alongside Track A's 72 tests (**88/88 passing**).
+   - Added `tests/test_live_iso.py` (18 automated verification checks) alongside Track A's 72 tests (**90/90 passing**).
 
 ---
 
@@ -101,7 +101,7 @@ This log documents the chronological steps taken to initialize and configure the
 
 ### What Is Ready
 - Track A (`packages/exdex-runner/`) v1.0.0 complete (72 passing tests).
-- Track B Milestone 1 (`iso/`, `packages/brave-bin/`, `scripts/build-iso.sh`, `scripts/test-iso.sh`, `tests/test_live_iso.py`) complete and verified (88/88 total pytest checks passing; `brave-bin` compiled & indexed into `iso/local-repo/`).
+- Track B Milestone 1 (`iso/`, `packages/brave-bin/`, `scripts/build-iso.sh`, `scripts/test-iso.sh`, `tests/test_live_iso.py`) complete and verified (90/90 total pytest checks passing; `brave-bin` compiled & indexed into `iso/local-repo/`).
 - Host dev machine has `qemu-system-x86_64`, `/dev/kvm`, and `OVMF` ready; one-time `sudo pacman -S --needed archiso grub python-build python-installer python-pytest pyside6` is needed on the host before running `./scripts/build-iso.sh`.
 
 ### Suggested Next Steps

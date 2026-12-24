@@ -1,14 +1,11 @@
 [Unit]
-Description=Register Flathub remote for Flatpak and Discover
-After=network-online.target
-Wants=network-online.target
+Description=Register Flathub remote offline for Flatpak and Discover
+ConditionPathExists=/etc/flatpak/remotes.d/flathub.flatpakrepo
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-TimeoutStartSec=20
-SuccessExitStatus=0 1
-ExecStart=/usr/bin/flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+ExecStart=/usr/bin/flatpak remote-add --if-not-exists --from flathub /etc/flatpak/remotes.d/flathub.flatpakrepo
 
 [Install]
 WantedBy=multi-user.target

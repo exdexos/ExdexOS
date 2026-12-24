@@ -59,18 +59,18 @@ def test_brave_wrapper_script_syntax_and_wayland_flags(tmp_path: Path) -> None:
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines() == ["--ozone-platform-hint=auto", "https://exdexos.org"]
 
-    # With brave-flags.conf containing comments, blank lines, and extra flags
+    # With brave-flags.conf containing comments, blank lines, quoted spaces, and NO trailing newline
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir(parents=True)
     (cfg_dir / "brave-flags.conf").write_text(
-        "# comment line\n\n--enable-features=TouchpadOverscrollHistoryNavigation\n--disable-gpu-vsync\n",
+        "# comment line\n\n--user-data-dir=\"/tmp/my brave dir\"\n--disable-gpu-vsync",
         encoding="utf-8",
     )
     out2 = subprocess.run([str(test_wrapper), "https://exdexos.org"], env=env, capture_output=True, text=True)
     assert out2.returncode == 0, out2.stderr
     assert out2.stdout.splitlines() == [
         "--ozone-platform-hint=auto",
-        "--enable-features=TouchpadOverscrollHistoryNavigation",
+        "--user-data-dir=/tmp/my brave dir",
         "--disable-gpu-vsync",
         "https://exdexos.org",
     ]
@@ -116,6 +116,7 @@ def test_profiledef_valid_archiso_v92() -> None:
     assert "'uefi.grub'" in text
     assert 'airootfs_image_type="squashfs"' in text
     assert '["/etc/shadow"]="0:0:400"' in text
+    assert '["/etc/sudoers.d"]="0:0:750"' in text
     assert '["/etc/sudoers.d/10-exdex-live"]="0:0:440"' in text
     # Guard against archiso recursive chmod bug on trailing-slash /home/exdex/
     assert '["/home/exdex/"]' not in text
@@ -192,6 +193,7 @@ def test_bootloaders_use_linux_zen_and_exdexos() -> None:
         assert "ExdexOS" in text, f"Missing ExdexOS branding in {path}"
         assert "vmlinuz-linux-zen" in text, f"Missing vmlinuz-linux-zen in {path}"
         assert "initramfs-linux-zen.img" in text, f"Missing initramfs-linux-zen.img in {path}"
+        assert "cow_spacesize=" in text, f"Missing cow_spacesize= in {path}"
         assert "vmlinuz-linux " not in text and "vmlinuz-linux\n" not in text
         assert "initramfs-linux.img" not in text
 
@@ -242,7 +244,7 @@ def test_airootfs_live_user_auth_and_sddm() -> None:
     assert "exdex:x:1000:" in group
 
     sysusers = (airootfs / "etc" / "sysusers.d" / "exdex-live.conf").read_text(encoding="utf-8")
-    for grp in ("wheel", "audio", "video", "storage", "network", "power"):
+    for grp in ("wheel", "audio", "video", "storage", "network", "power", "gamemode"):
         assert f"m exdex {grp}" in sysusers
 
     sudoers = (airootfs / "etc" / "sudoers.d" / "10-exdex-live").read_text(encoding="utf-8")
@@ -329,6 +331,17 @@ def test_airootfs_systemd_mkinitcpio_and_profiledef_permissions_exist() -> None:
 
     mkinitcpio_archiso = (airootfs / "etc" / "mkinitcpio.conf.d" / "archiso.conf").read_text(encoding="utf-8")
     assert "archiso" in mkinitcpio_archiso
+    # Critical: do not enable PXE hooks without mkinitcpio-nfs-utils/nbd in packages.x86_64
+    for pxe_hook in ("archiso_pxe_common", "archiso_pxe_nbd", "archiso_pxe_http", "archiso_pxe_nfs"):
+        assert pxe_hook not in mkinitcpio_archiso
+
+    # Flathub must register offline from local flathub.flatpakrepo (no network-online hang)
+    flathub_repo = airootfs / "etc" / "flatpak" / "remotes.d" / "flathub.flatpakrepo"
+    assert flathub_repo.is_file(), f"Missing offline {flathub_repo}"
+    assert "https://dl.flathub.org/repo/" in flathub_repo.read_text(encoding="utf-8")
+    flathub_unit = (airootfs / "etc" / "systemd" / "system" / "exdex-flathub.service").read_text(encoding="utf-8")
+    assert "/etc/flatpak/remotes.d/flathub.flatpakrepo" in flathub_unit
+    assert "network-online.target" not in flathub_unit
 
     preset = (airootfs / "etc" / "mkinitcpio.d" / "linux-zen.preset").read_text(encoding="utf-8")
     assert "/boot/vmlinuz-linux-zen" in preset
@@ -437,3 +450,59 @@ def test_test_iso_script_dry_run_uefi_and_bios(tmp_path: Path) -> None:
     assert "-m 2048" in bios.stdout
     assert "-smp 2" in bios.stdout
     assert "OVMF_CODE" not in bios.stdout
+
+
+def test_build_iso_rejects_skip_pkgs_with_pkg_and_incomplete_repo(tmp_path: Path) -> None:
+    script = SCRIPTS_DIR / "build-iso.sh"
+
+    # Combining --skip-pkgs with --pkg must fail clearly
+    res = subprocess.run([str(script), "--skip-pkgs", "--pkg", "brave-bin"], capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "--skip-pkgs" in (res.stdout + res.stderr)
+
+    # With fake mkarchiso/grub-mkstandalone on PATH and an incomplete local repo (missing exdex-runner),
+    # --skip-pkgs must fail BEFORE calling mkarchiso
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in (
+        "bash", "env", "mkdir", "rm", "cp", "mktemp", "id", "cat", "chmod",
+        "chown", "sha256sum", "find", "sort", "head", "sed", "grep", "dirname",
+        "basename", "realpath", "tar", "gzip", "awk", "cut", "ls",
+    ):
+        found = shutil.which(tool)
+        if found:
+            (bin_dir / tool).symlink_to(found)
+    for stub in ("mkarchiso", "grub-mkstandalone"):
+        p = bin_dir / stub
+        p.write_text("#!/usr/bin/env bash\necho SHOULD_NOT_RUN >&2\nexit 99\n", encoding="utf-8")
+        p.chmod(0o755)
+
+    res2 = subprocess.run(
+        [str(script), "--skip-pkgs"],
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert res2.returncode != 0
+    combined = res2.stdout + res2.stderr
+    assert "SHOULD_NOT_RUN" not in combined
+    assert "exdex-runner" in combined
+
+
+def test_test_iso_spice_localhost_and_audio_fallback(tmp_path: Path) -> None:
+    script = SCRIPTS_DIR / "test-iso.sh"
+    dummy_iso = tmp_path / "exdexos-2026.12.24-x86_64.iso"
+    dummy_iso.write_bytes(b"dummy")
+
+    # --display spice must disable default GUI and bind SPICE strictly to 127.0.0.1
+    spice = subprocess.run(
+        [str(script), str(dummy_iso), "--display", "spice", "--dry-run"],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path / "empty-run")},
+        capture_output=True,
+        text=True,
+    )
+    assert spice.returncode == 0, spice.stderr
+    assert "-display none" in spice.stdout
+    assert "addr=127.0.0.1" in spice.stdout
+    # Without a PulseAudio socket or PULSE_SERVER, audio must fall back to none
+    assert "-audiodev none,id=snd0" in spice.stdout

@@ -75,6 +75,11 @@ if [[ "${EUID}" -eq 0 ]]; then
   exit 1
 fi
 
+if [[ "${SKIP_PKGS}" == true && ${#PKG_FILTER[@]} -gt 0 ]]; then
+  echo "Error: --skip-pkgs cannot be combined with --pkg." >&2
+  exit 1
+fi
+
 require_tool() {
   local tool="$1"
   local hint="$2"
@@ -151,6 +156,21 @@ if [[ "${ONLY_PKGS}" == true ]]; then
   ls -lh "${LOCAL_REPO_DIR}"
   exit 0
 fi
+
+# Verify every required local package exists in exdexos-local.db.tar.gz before calling mkarchiso
+REPO_DB="${LOCAL_REPO_DIR}/${LOCAL_REPO_NAME}.db.tar.gz"
+if [[ ! -f "${REPO_DB}" ]]; then
+  echo "Error: Local repository database missing at ${REPO_DB}." >&2
+  exit 1
+fi
+DB_ENTRIES="$(tar -tzf "${REPO_DB}" | awk -F/ 'NF==2 && $2=="desc" {print $1}')"
+for req_pkg in exdex-runner brave-bin; do
+  if ! grep -Eq "^${req_pkg}-[^-]+-[0-9]+$" <<< "${DB_ENTRIES}"; then
+    echo "Error: Local repo ${REPO_DB} is missing required package '${req_pkg}'." >&2
+    echo "Rebuild local packages with: ./scripts/build-iso.sh --only-pkgs" >&2
+    exit 1
+  fi
+done
 
 TMP_PACMAN_CONF="$(mktemp /tmp/exdexos-pacman.XXXXXX.conf)"
 cleanup() {

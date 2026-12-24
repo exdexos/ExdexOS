@@ -113,7 +113,14 @@ QEMU_ARGS=(
   -device usb-tablet
   -netdev user,id=net0
   -device virtio-net-pci,netdev=net0
-  -audiodev pa,id=snd0
+)
+
+AUDIO_BACKEND="none"
+if [[ -n "${PULSE_SERVER:-}" || -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse/native" ]]; then
+  AUDIO_BACKEND="pa"
+fi
+QEMU_ARGS+=(
+  -audiodev "${AUDIO_BACKEND},id=snd0"
   -device intel-hda
   -device hda-duplex,audiodev=snd0
 )
@@ -132,7 +139,7 @@ case "${DISPLAY_MODE}" in
     QEMU_ARGS+=(-display sdl)
     ;;
   spice)
-    QEMU_ARGS+=(-spice port=5930,disable-ticketing=on)
+    QEMU_ARGS+=(-display none -spice addr=127.0.0.1,port=5930,disable-ticketing=on)
     ;;
   *)
     echo "Error: Unsupported display mode '${DISPLAY_MODE}' (use gtk, sdl, or spice)" >&2
