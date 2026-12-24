@@ -1,0 +1,186 @@
+import json
+from pathlib import Path
+
+from exdex_runner.cli import execute_install_flow, main_run
+from exdex_runner.gui.prompt_dialog import PromptDecision
+from exdex_runner.models import (
+    AppEntry,
+    GlobalSettings,
+    InspectionResult,
+    SystemCapabilities,
+)
+from exdex_runner.paths import ExdexPaths
+from exdex_runner.registry import AppRegistry
+from .test_inspector import _build_minimal_pe
+from .test_lnk_parser import _build_lnk
+
+
+def _env_paths(monkeypatch, tmp_path: Path) -> ExdexPaths:
+    env = {
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "XDG_DATA_HOME": str(tmp_path / "data"),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+    }
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    paths = ExdexPaths.from_env(env)
+    paths.ensure_dirs()
+    return paths
+
+
+def test_cli_inspect_outputs_valid_json(capsys, tmp_path: Path):
+    exe = tmp_path / "InnoSetup.exe"
+    exe.write_bytes(_build_minimal_pe(overlay=b"Inno Setup Setup Data"))
+    rc = main_run(["--inspect", str(exe)])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["is_valid_windows_binary"] is True
+    assert payload["classification"] == "installer"
+    assert payload["installer_framework"] == "Inno Setup"
+
+
+def test_cli_register_mime_writes_desktop_handlers(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr("exdex_runner.integration.subprocess.run", lambda *a, **kw: None)
+    rc = main_run(["--register-mime"])
+    assert rc == 0
+    assert (paths.applications_dir / "exdex-runner.desktop").exists()
+    assert (paths.applications_dir / "exdex-manager.desktop").exists()
+
+
+def test_cli_app_id_and_registered_exe_fast_launch_without_prompt(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    exe = tmp_path / "MyApp.exe"
+    exe.write_bytes(_build_minimal_pe())
+
+    reg = AppRegistry(paths)
+    entry = AppEntry(
+        id="myapp-1111",
+        name="MyApp",
+        source_path=str(exe),
+        prefix_path=str(paths.prefixes_dir / "myapp-1111"),
+    )
+    reg.upsert_app(entry)
+
+    launched: list[tuple[str, Path]] = []
+    monkeypatch.setattr(
+        "exdex_runner.cli.launch_app",
+        lambda e, target, p, c, wait=False, is_msi=False: launched.append((e.id, target)),
+    )
+    monkeypatch.setattr(
+        "exdex_runner.cli.detect_capabilities",
+        lambda: SystemCapabilities(wine="/usr/bin/wine"),
+    )
+
+    assert main_run(["--app-id", "myapp-1111"]) == 0
+    assert main_run([str(exe)]) == 0
+    assert len(launched) == 2
+    assert launched[0] == ("myapp-1111", exe)
+    assert launched[1] == ("myapp-1111", exe)
+
+
+def test_cli_auto_install_mode_installs_and_syncs_shortcuts(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    reg.save_settings(GlobalSettings(auto_install_detected=True))
+
+    setup = tmp_path / "CoolInstaller.exe"
+    setup.write_bytes(_build_minimal_pe(overlay=b"Inno Setup Setup Data"))
+
+    def fake_launch_app(entry, target, p, c, wait=False, is_msi=False):
+        pfx = Path(entry.prefix_path)
+        installed_exe = pfx / "drive_c" / "Program Files" / "Cool" / "Cool.exe"
+        installed_exe.parent.mkdir(parents=True, exist_ok=True)
+        installed_exe.write_bytes(_build_minimal_pe())
+        sm = pfx / "drive_c" / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        sm.mkdir(parents=True, exist_ok=True)
+        (sm / "Cool App.lnk").write_bytes(_build_lnk(r"C:\Program Files\Cool\Cool.exe"))
+        return 0
+
+    monkeypatch.setattr("exdex_runner.cli.launch_app", fake_launch_app)
+    monkeypatch.setattr("exdex_runner.menu_sync.refresh_desktop_caches", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "exdex_runner.cli.detect_capabilities",
+        lambda: SystemCapabilities(wine="/usr/bin/wine"),
+    )
+
+    rc = main_run([str(setup)])
+    assert rc == 0
+    apps = reg.list_apps()
+    assert len(apps) == 1
+    assert len(apps[0].desktop_files) == 1
+    assert Path(apps[0].desktop_files[0]).exists()
+
+
+def test_cli_target_prefix_merges_shortcuts_into_existing_app(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    pfx = paths.prefixes_dir / "game-1234"
+    base_exe = pfx / "drive_c" / "Game" / "Game.exe"
+    base_exe.parent.mkdir(parents=True)
+    base_exe.write_bytes(_build_minimal_pe())
+    existing_desktop = paths.applications_dir / "exdex-game-1234-game.desktop"
+    existing_desktop.write_text("[Desktop Entry]\nName=Game\n", encoding="utf-8")
+
+    entry = AppEntry(
+        id="game-1234",
+        name="Game",
+        source_path=str(base_exe),
+        prefix_path=str(pfx),
+        desktop_files=[str(existing_desktop)],
+    )
+    reg.upsert_app(entry)
+
+    patch = tmp_path / "DLCSetup.exe"
+    patch.write_bytes(_build_minimal_pe(overlay=b"NullsoftInst"))
+
+    def fake_launch_app(e, target, p, c, wait=False, is_msi=False):
+        dlc_exe = Path(e.prefix_path) / "drive_c" / "Game" / "DLCConfig.exe"
+        dlc_exe.write_bytes(_build_minimal_pe())
+        sm = Path(e.prefix_path) / "drive_c" / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        sm.mkdir(parents=True, exist_ok=True)
+        (sm / "DLC Config.lnk").write_bytes(_build_lnk(r"C:\Game\DLCConfig.exe"))
+        return 0
+
+    monkeypatch.setattr("exdex_runner.cli.launch_app", fake_launch_app)
+    monkeypatch.setattr("exdex_runner.menu_sync.refresh_desktop_caches", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "exdex_runner.cli.detect_capabilities",
+        lambda: SystemCapabilities(wine="/usr/bin/wine"),
+    )
+
+    rc = main_run(["--target-prefix", "game-1234", str(patch)])
+    assert rc == 0
+    updated = reg.get_app("game-1234")
+    assert updated is not None
+    assert str(existing_desktop) in updated.desktop_files
+    assert len(updated.desktop_files) == 2
+
+
+def test_portable_install_to_system_copies_into_prefix_and_creates_shortcut(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    portable = tmp_path / "PortableCalc.exe"
+    portable.write_bytes(_build_minimal_pe())
+
+    monkeypatch.setattr("exdex_runner.menu_sync.refresh_desktop_caches", lambda *a, **kw: None)
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="application",
+        app_name="PortableCalc",
+        architecture="x64",
+    )
+    decision = PromptDecision(
+        action="install",
+        app_name="PortableCalc",
+        profile="desktop",
+        add_to_menu=True,
+        sandbox_enabled=True,
+    )
+    caps = SystemCapabilities(wine="/usr/bin/wine")
+    entry = execute_install_flow(portable, decision, inspection, paths, reg, caps)
+    assert Path(entry.source_path).exists()
+    assert "ExdexApps" in entry.source_path
+    assert len(entry.desktop_files) == 1
+    assert Path(entry.desktop_files[0]).exists()

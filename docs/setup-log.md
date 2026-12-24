@@ -40,3 +40,12 @@ This log documents the chronological steps taken to initialize and configure the
      - **ExdexOS Tools / GUI Stack:** Python + PySide6 (Qt 6)
      - **Updates & Safety:** Btrfs + Snapper bootable pre-update snapshots + GUI updater
      - **Custom Package Repo (`[exdexos]`):** GitHub Actions + GitHub Releases / Pages
+
+7. **Implemented Track A (`packages/exdex-runner/`) v0.1**
+   - Approved design spec (`docs/specs/2026-12-24-exdex-runner-design.md`) and TDD plan (`docs/plans/2026-12-24-exdex-runner.md`).
+   - Built modular Python + PySide6 (Qt 6) package under `packages/exdex-runner/`:
+     - XDG paths, typed models, built-in performance profiles (`Desktop`, `Gaming`, `Low-Spec`, `Custom`), and atomic `apps.json`/`settings.json` registry.
+     - `pefile`-based PE/MSI installer detector (Inno Setup, NSIS, WiX, InstallShield, Squirrel, SFX, manifest/filename heuristics) and `.ico` → `.png` icon extractor.
+     - Pure-Python MS-SHLLINK `.lnk` parser and KDE search menu `.desktop` sync (scanning both `users/<user>` and `users/steamuser`, uninstaller filtering, fallback `.exe` discovery, idempotent uninstall cleanup).
+     - System capability / Proton / DXVK discovery, user-level `--register-mime`, prefix `$HOME` symlink hardening, dual-runner (`wine` + `umu-run`) launcher with `bwrap`/isolated `HOME` sandboxing, and ephemeral temporary prefix cleanup.
+     - PySide6 Qt 6 GUI (`PromptDialog`, `ManagerWindow`, `SettingsDialog`, `PreferencesDialog`), `exdex-run`/`exdex-manager` CLIs, desktop MIME/binfmt data files, and Arch `PKGBUILD`.

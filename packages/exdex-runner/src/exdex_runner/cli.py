@@ -1,0 +1,457 @@
+"""CLI entrypoints and end-to-end orchestration for ``exdex-run`` and ``exdex-manager``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from exdex_runner.gui.prompt_dialog import PromptDecision
+from exdex_runner.inspector import inspect_binary, save_icon_png
+from exdex_runner.integration import detect_capabilities, register_user_mime
+from exdex_runner.menu_sync import (
+    _slugify,
+    create_desktop_entry,
+    find_fallback_executables,
+    refresh_desktop_caches,
+    snapshot_prefix_lnks,
+    sync_prefix_shortcuts,
+)
+from exdex_runner.models import (
+    AppEntry,
+    InspectionResult,
+    SystemCapabilities,
+)
+from exdex_runner.paths import ExdexPaths
+from exdex_runner.profiles import apply_profile
+from exdex_runner.registry import AppRegistry, make_app_id
+from exdex_runner.runner import build_launch_spec, launch_app, launch_ephemeral
+
+
+def _ensure_qapp() -> Any:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv[:1])
+    return app
+
+
+def _resolve_proton_if_needed(
+    entry: AppEntry,
+    target: Path,
+    capabilities: SystemCapabilities,
+    is_msi: bool = False,
+    interactive: bool = True,
+    parent: Any = None,
+) -> AppEntry | None:
+    """Confirm before allowing umu-run to auto-download GE-Proton when none is local."""
+    spec = build_launch_spec(entry, target, capabilities, is_msi=is_msi)
+    if not spec.needs_proton_download or not interactive:
+        return entry
+    from exdex_runner.gui import confirm_proton_download
+
+    _ensure_qapp()
+    choice = confirm_proton_download(parent)
+    if choice == "cancel":
+        return None
+    if choice == "fallback_wine":
+        return replace(entry, runner="wine")
+    return entry
+
+
+def _pick_fallback_exe_if_interactive(
+    candidates: list[Path],
+    app_name: str,
+    parent: Any = None,
+) -> Path | None:
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    try:
+        from PySide6.QtWidgets import QInputDialog
+
+        _ensure_qapp()
+        labels = [str(p) for p in candidates]
+        chosen, ok = QInputDialog.getItem(
+            parent,
+            f"Select Main Executable — {app_name}",
+            "No Start Menu shortcut was created. Pick the main executable to register:",
+            labels,
+            0,
+            False,
+        )
+        if ok and chosen:
+            return Path(chosen)
+    except Exception:
+        pass
+    return candidates[0]
+
+
+def execute_install_flow(
+    file_path: Path,
+    decision: PromptDecision,
+    inspection: InspectionResult,
+    paths: ExdexPaths,
+    registry: AppRegistry,
+    capabilities: SystemCapabilities,
+    parent: Any = None,
+    interactive: bool = False,
+) -> AppEntry:
+    """Install a Windows installer or portable .exe into a new or existing prefix."""
+    paths.ensure_dirs()
+    is_msi = inspection.file_type == "msi" or file_path.suffix.lower() == ".msi"
+
+    # Case 1: Target an existing app's prefix (patches, DLC, vcredist, mod tools)
+    if decision.target_prefix_app_id:
+        existing = registry.get_app(decision.target_prefix_app_id)
+        if existing is None:
+            raise ValueError(f"Target app prefix not found: {decision.target_prefix_app_id}")
+        entry = _resolve_proton_if_needed(
+            existing, file_path, capabilities, is_msi=is_msi, interactive=interactive, parent=parent
+        )
+        if entry is None:
+            return existing
+        before = snapshot_prefix_lnks(Path(existing.prefix_path))
+        launch_app(entry, file_path, paths, capabilities, wait=True, is_msi=is_msi)
+        if decision.add_to_menu:
+            sync_prefix_shortcuts(existing, paths, before_lnks=before)
+        registry.upsert_app(existing)
+        return existing
+
+    # Case 2: New isolated prefix
+    existing_ids = {app.id for app in registry.list_apps()}
+    app_id = make_app_id(decision.app_name or file_path.stem, existing_ids)
+    prefix_path = paths.prefixes_dir / app_id
+
+    if decision.custom_entry is not None:
+        entry = replace(
+            decision.custom_entry,
+            id=app_id,
+            name=decision.app_name or decision.custom_entry.name,
+            prefix_path=str(prefix_path),
+            sandbox_enabled=decision.sandbox_enabled,
+        )
+    else:
+        base = AppEntry(
+            id=app_id,
+            name=decision.app_name or file_path.stem,
+            source_path=str(file_path.resolve()),
+            prefix_path=str(prefix_path),
+            sandbox_enabled=decision.sandbox_enabled,
+        )
+        entry = apply_profile(base, decision.profile, capabilities)
+
+    # Save icon extracted from the binary if available
+    if inspection.icon_bytes:
+        saved_icon = save_icon_png(inspection.icon_bytes, paths.icons_dir / f"{app_id}.png")
+        if saved_icon:
+            entry.icon_path = str(saved_icon)
+
+    # Portable / standalone app chosen for "Install to System": copy into prefix drive_c/ExdexApps
+    if inspection.classification == "application" and not is_msi:
+        slug = _slugify(entry.name)
+        dest_dir = prefix_path / "drive_c" / "ExdexApps" / slug
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_exe = dest_dir / file_path.name
+        shutil.copy2(file_path, dest_exe)
+        entry.source_path = str(dest_exe)
+        entry.kind = "portable"
+        if decision.add_to_menu:
+            desktop = create_desktop_entry(
+                entry=entry,
+                paths=paths,
+                name=entry.name,
+                exe_path=dest_exe,
+                slug=slug,
+                icon_path=Path(entry.icon_path) if entry.icon_path else None,
+            )
+            entry.desktop_files.append(str(desktop))
+            refresh_desktop_caches(paths.applications_dir)
+        registry.upsert_app(entry)
+        return entry
+
+    # Standard installer (or ambiguous binary run as installer)
+    resolved_entry = _resolve_proton_if_needed(
+        entry, file_path, capabilities, is_msi=is_msi, interactive=interactive, parent=parent
+    )
+    if resolved_entry is None:
+        return entry
+    entry = resolved_entry
+
+    before = snapshot_prefix_lnks(prefix_path)
+    launch_app(entry, file_path, paths, capabilities, wait=True, is_msi=is_msi)
+
+    created_desktops: list[Path] = []
+    if decision.add_to_menu:
+        created_desktops = sync_prefix_shortcuts(entry, paths, before_lnks=before)
+
+    # Try to point entry.source_path at the primary installed executable inside the prefix
+    fallback_exes = find_fallback_executables(prefix_path)
+    if created_desktops:
+        # Extract the first created .desktop's --exe target if present, else fallback
+        if fallback_exes:
+            entry.source_path = str(fallback_exes[0])
+    elif fallback_exes:
+        chosen_exe = (
+            _pick_fallback_exe_if_interactive(fallback_exes, entry.name, parent=parent)
+            if interactive
+            else fallback_exes[0]
+        )
+        if chosen_exe:
+            entry.source_path = str(chosen_exe)
+            if decision.add_to_menu:
+                desktop = create_desktop_entry(
+                    entry=entry,
+                    paths=paths,
+                    name=entry.name,
+                    exe_path=chosen_exe,
+                    slug=_slugify(entry.name),
+                    icon_path=Path(entry.icon_path) if entry.icon_path else None,
+                )
+                entry.desktop_files.append(str(desktop))
+                refresh_desktop_caches(paths.applications_dir)
+
+    registry.upsert_app(entry)
+    return entry
+
+
+def execute_prompt_decision(
+    file_path: Path,
+    decision: PromptDecision,
+    inspection: InspectionResult,
+    paths: ExdexPaths,
+    registry: AppRegistry,
+    capabilities: SystemCapabilities,
+    parent: Any = None,
+) -> int:
+    """Execute the action returned by :class:`PromptDialog`."""
+    if decision.action == "cancel":
+        return 0
+
+    if decision.auto_install_next_time:
+        settings = registry.load_settings()
+        if not settings.auto_install_detected:
+            settings.auto_install_detected = True
+            registry.save_settings(settings)
+
+    is_msi = inspection.file_type == "msi" or file_path.suffix.lower() == ".msi"
+
+    if decision.action == "run_standalone":
+        if decision.add_to_menu:
+            entry = execute_install_flow(
+                file_path=file_path,
+                decision=decision,
+                inspection=inspection,
+                paths=paths,
+                registry=registry,
+                capabilities=capabilities,
+                parent=parent,
+                interactive=True,
+            )
+            launch_app(entry, Path(entry.source_path), paths, capabilities, wait=False, is_msi=is_msi)
+            return 0
+
+        # Ephemeral temporary prefix cleaned up on exit
+        draft = decision.custom_entry or apply_profile(
+            AppEntry(
+                id="ephemeral",
+                name=decision.app_name or file_path.stem,
+                source_path=str(file_path),
+                prefix_path="",
+                sandbox_enabled=decision.sandbox_enabled,
+            ),
+            decision.profile,
+            capabilities,
+        )
+        draft = _resolve_proton_if_needed(
+            draft, file_path, capabilities, is_msi=is_msi, interactive=True, parent=parent
+        )
+        if draft is None:
+            return 0
+        return launch_ephemeral(file_path, draft, paths, capabilities, is_msi=is_msi)
+
+    # action == "install"
+    execute_install_flow(
+        file_path=file_path,
+        decision=decision,
+        inspection=inspection,
+        paths=paths,
+        registry=registry,
+        capabilities=capabilities,
+        parent=parent,
+        interactive=True,
+    )
+    return 0
+
+
+def _build_run_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="exdex-run",
+        description="ExdexOS Windows .exe/.msi launcher and installer handler",
+    )
+    parser.add_argument("file", nargs="?", help="Path to a Windows .exe or .msi file")
+    parser.add_argument("--app-id", help="Launch a registered app directly by its ExdexOS ID")
+    parser.add_argument("--exe", help="Override executable path when launching with --app-id")
+    parser.add_argument(
+        "--target-prefix",
+        help="Run or install the given file inside an existing registered app's prefix",
+    )
+    parser.add_argument(
+        "--inspect",
+        metavar="FILE",
+        help="Inspect a Windows binary and print detection results as JSON",
+    )
+    parser.add_argument(
+        "--register-mime",
+        action="store_true",
+        help="Install user-level .desktop MIME associations for .exe and .msi files",
+    )
+    return parser
+
+
+def main_run(argv: list[str] | None = None) -> int:
+    """Entrypoint for the ``exdex-run`` command."""
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    extra_passthrough: list[str] = []
+    if "--" in args_list:
+        sep = args_list.index("--")
+        extra_passthrough = args_list[sep + 1 :]
+        args_list = args_list[:sep]
+
+    parser = _build_run_parser()
+    args = parser.parse_args(args_list)
+
+    if args.inspect:
+        result = inspect_binary(args.inspect)
+        print(json.dumps(result.to_summary_dict(), indent=2))
+        return 0 if result.is_valid_windows_binary else 1
+
+    paths = ExdexPaths.from_env()
+    if args.register_mime:
+        written = register_user_mime(paths, run_xdg_mime=True)
+        for path in written:
+            print(f"Installed {path}")
+        return 0
+
+    registry = AppRegistry(paths)
+    capabilities = detect_capabilities()
+
+    # Direct fast-launch by --app-id (used by KDE .desktop search menu shortcuts)
+    if args.app_id:
+        entry = registry.get_app(args.app_id)
+        if entry is None:
+            print(f"exdex-run: unknown app-id: {args.app_id}", file=sys.stderr)
+            return 1
+        target = Path(args.exe) if args.exe else Path(entry.source_path)
+        if extra_passthrough:
+            entry = replace(entry, extra_args=[*entry.extra_args, *extra_passthrough])
+        launch_app(entry, target, paths, capabilities, wait=False)
+        return 0
+
+    if not args.file:
+        parser.print_help()
+        return 0
+
+    file_path = Path(args.file).expanduser().resolve()
+    if not file_path.is_file():
+        print(f"exdex-run: file not found: {file_path}", file=sys.stderr)
+        return 1
+
+    # Explicit target-prefix execution / installation
+    if args.target_prefix:
+        inspection = inspect_binary(file_path)
+        decision = PromptDecision(
+            action="install",
+            app_name=inspection.app_name or file_path.stem,
+            profile="desktop",
+            target_prefix_app_id=args.target_prefix,
+            add_to_menu=True,
+        )
+        execute_install_flow(
+            file_path=file_path,
+            decision=decision,
+            inspection=inspection,
+            paths=paths,
+            registry=registry,
+            capabilities=capabilities,
+            interactive=False,
+        )
+        return 0
+
+    # Fast-launch if this exact executable is already registered
+    existing = registry.find_by_exe(file_path)
+    if existing is not None:
+        launch_app(existing, file_path, paths, capabilities, wait=False)
+        return 0
+
+    inspection = inspect_binary(file_path)
+    if not inspection.is_valid_windows_binary:
+        print(f"exdex-run: not a valid Windows .exe/.msi binary: {file_path}", file=sys.stderr)
+        return 1
+
+    settings = registry.load_settings()
+
+    # Auto-install mode for detected installers
+    if inspection.classification == "installer" and settings.auto_install_detected:
+        decision = PromptDecision(
+            action="install",
+            app_name=inspection.app_name or file_path.stem,
+            profile="desktop",
+            add_to_menu=True,
+            sandbox_enabled=settings.default_sandbox_enabled,
+        )
+        execute_install_flow(
+            file_path=file_path,
+            decision=decision,
+            inspection=inspection,
+            paths=paths,
+            registry=registry,
+            capabilities=capabilities,
+            interactive=False,
+        )
+        return 0
+
+    # Interactive Smart Prompt
+    from PySide6.QtWidgets import QDialog
+
+    from exdex_runner.gui.prompt_dialog import PromptDialog
+
+    _ensure_qapp()
+    dlg = PromptDialog(
+        inspection=inspection,
+        file_path=file_path,
+        existing_apps=registry.list_apps(),
+        settings=settings,
+        capabilities=capabilities,
+    )
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return 0
+
+    return execute_prompt_decision(
+        file_path=file_path,
+        decision=dlg.decision(),
+        inspection=inspection,
+        paths=paths,
+        registry=registry,
+        capabilities=capabilities,
+    )
+
+
+def main_manager(argv: list[str] | None = None) -> int:
+    """Entrypoint for the ``exdex-manager`` GUI application."""
+    from exdex_runner.gui.manager_window import ManagerWindow
+
+    app = _ensure_qapp()
+    paths = ExdexPaths.from_env()
+    paths.ensure_dirs()
+    registry = AppRegistry(paths)
+    capabilities = detect_capabilities()
+    window = ManagerWindow(paths, registry, capabilities)
+    window.show()
+    return int(app.exec())
