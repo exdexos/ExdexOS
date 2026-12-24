@@ -1,0 +1,27 @@
+# Archiso build artifacts
+iso/work/
+iso/out/
+*.iso
+*.iso.sig
+*.sha256
+
+# Arch packages & build directories
+packages/*/pkg/
+packages/*/src/
+*.pkg.tar.zst
+*.pkg.tar.xz
+*.pkg.tar.zst.sig
+
+# Python / Node / Rust common artifacts
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+target/
+
+# Editor & OS files
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
