@@ -59,14 +59,13 @@ def test_live_pacman_conf_enables_exdexos_remote_repo() -> None:
 
 
 def test_roadmap_documents_gpg_signed_packages_migration() -> None:
-    roadmap = REPO_ROOT / "docs" / "roadmap.md"
-    assert roadmap.is_file(), f"Missing {roadmap}"
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "GPG" in readme
+    assert "exdexos-keyring" in readme
+    assert "SigLevel = Required DatabaseRequired" in readme
+    assert "repo-x86_64" in readme
 
-    text = roadmap.read_text(encoding="utf-8")
-    assert "GPG" in text
-    assert "exdexos-keyring" in text
-    assert "SigLevel = Required DatabaseRequired" in text
-    assert "repo-x86_64" in text
-
-    docs_index = (REPO_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
-    assert "roadmap.md" in docs_index
+    gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    ignored = {line.strip() for line in gitignore.splitlines()}
+    assert "GEMINI.md" in ignored
+    assert "docs/" in ignored

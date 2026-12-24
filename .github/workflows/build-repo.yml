@@ -164,7 +164,7 @@ jobs:
           RELEASE_NOTES=$(cat <<'EOF'
           Rolling Arch Linux `x86_64` pacman repository for **ExdexOS** (automated via GitHub Actions).
 
-          > **Note:** Packages are currently unsigned during v0.1 (`SigLevel = Optional TrustAll`). See `docs/roadmap.md` for the upcoming GPG signing & `exdexos-keyring` milestone.
+          > **Note:** Packages are currently unsigned during v0.1 (`SigLevel = Optional TrustAll`). See the **Security Roadmap** in `README.md` for the upcoming GPG signing & `exdexos-keyring` milestone.
 
           ### `/etc/pacman.conf`
           ```ini

@@ -25,6 +25,10 @@ __pycache__/
 node_modules/
 target/
 
+# Local project guidelines & internal documentation (kept local only)
+GEMINI.md
+docs/
+
 # Editor & OS files
 .DS_Store
 *.swp
