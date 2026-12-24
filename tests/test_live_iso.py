@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -440,7 +441,11 @@ def test_test_iso_script_dry_run_uefi_and_bios(tmp_path: Path) -> None:
     uefi = subprocess.run([str(script), str(dummy_iso), "--dry-run"], capture_output=True, text=True)
     assert uefi.returncode == 0, uefi.stderr
     assert "qemu-system-x86_64" in uefi.stdout
-    assert "-enable-kvm" in uefi.stdout
+    kvm_dev = Path("/dev/kvm")
+    if kvm_dev.exists() and os.access(kvm_dev, os.R_OK | os.W_OK):
+        assert "-enable-kvm" in uefi.stdout
+    else:
+        assert "-cpu max" in uefi.stdout
     assert "-m 4096" in uefi.stdout
     assert "-smp 4" in uefi.stdout
     assert "OVMF_CODE.4m.fd" in uefi.stdout

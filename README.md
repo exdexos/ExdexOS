@@ -17,7 +17,8 @@ ExdexOS officially ships with **English (`en`)** and **Turkish (`tr`)** as its p
   - PE/MSI installer detection (MSI, Inno Setup, NSIS, WiX, InstallShield, Squirrel, SFX), icon extraction, isolated per-app prefixes, dual-runner (`wine` + `umu-run`/Proton), `bwrap` sandboxing, ephemeral standalone runs, existing-prefix installs, KDE/GNOME search menu sync, Linux Desktop shortcut mirroring, and production-ready Arch `PKGBUILD` + `exdex-runner.install`.
 - **Track B (`iso/` — Minimal KDE Plasma + `linux-zen` `archiso`):**
   - **Milestone 1 (Live ISO) Verified & Booted (19/19 ISO profile & script tests; 91/91 total tests passing):** Pure-Arch `archiso` v92 profile (`bios.syslinux` + `uefi.grub`), `linux-zen`, Minimal KDE Plasma 6 (Wayland) with SDDM auto-login (`exdex`), official Brave package (`packages/brave-bin/`), ExdexOS branding (logo, banner, `kcm-about-distrorc`, Syslinux splash, and `fastfetch` config), open-source 64-bit/32-bit Mesa/Vulkan + Nouveau, EN/TR precompiled locales & US/Turkish Q keyboard switcher, preinstalled `exdex-runner` v1.0.0 + Wine/`umu-launcher`/gaming stack, `zram-generator`, `scripts/build-iso.sh`, and `scripts/test-iso.sh` (QEMU/KVM).
-  - **Milestone 2 (Next):** Calamares installer with Btrfs subvolumes, bootable Snapper snapshots, NVIDIA (`nvidia-open-dkms`) hardware setup, and GitHub Actions `[exdexos]` pacman repository.
+  - **Milestone 2 (Part 1 — `[exdexos]` CI & Pacman Repo):** GitHub Actions PR test suite (`.github/workflows/ci.yml`) and automated `[exdexos]` pacman repository publisher (`.github/workflows/build-repo.yml` -> `repo-x86_64` GitHub Release), wired into live `/etc/pacman.conf` (unsigned during v0.1; see [docs/roadmap.md](docs/roadmap.md) for the GPG signing roadmap).
+  - **Milestone 2 (Part 2 — Next):** Online Calamares installer (`packages/calamares/`), Btrfs subvolumes (`@`, `@home`, `@log`, `@cache`, `@.snapshots`), GRUB + `grub-btrfs` + `snapper` + `snap-pac`, and optional NVIDIA (`nvidia-open-dkms`) setup.
 
 ## Build & Boot-Test the ExdexOS Live ISO (Track B Milestone 1)
 ```bash
@@ -67,6 +68,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/pytest -v
 - [Documentation Index](docs/README.md)
 - [Project Structure](docs/project-structure.md)
 - [Architecture Overview](docs/architecture.md)
+- [Roadmap (incl. GPG Signing Plan)](docs/roadmap.md)
 - [Setup & Initialization Log](docs/setup-log.md)
 - [`exdex-runner` Design Spec](docs/specs/2026-12-24-exdex-runner-design.md)
 - [`exdex-runner` Implementation Plan](docs/plans/2026-12-24-exdex-runner.md)

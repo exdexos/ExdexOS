@@ -5,6 +5,7 @@ Welcome to the ExdexOS docs. This directory is the shared source of truth for co
 ## Contents
 - [Project Structure](project-structure.md) — Directory layout and where each subsystem lives.
 - [Architecture Overview](architecture.md) — Technical architecture, `.exe` integration pipeline, gaming profiles, security model, and locked decisions.
+- [Roadmap](roadmap.md) — Completed milestones, Milestone 2 plans, and the GPG-signed `[exdexos]` packages migration plan.
 - [Setup & Initialization Log](setup-log.md) — Step-by-step record of how the project was bootstrapped.
 - [`exdex-runner` Design Spec](specs/2026-12-24-exdex-runner-design.md) — Approved Track A specification.
 - [`exdex-runner` Implementation Plan](plans/2026-12-24-exdex-runner.md) — Step-by-step TDD implementation plan for Track A.

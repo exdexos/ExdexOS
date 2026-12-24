@@ -7,10 +7,15 @@ ExdexOS/
 ├── GEMINI.md                              # Project rules, locked tech stack, Conventional Commits policy
 ├── README.md                              # Overview, banner, status, quick dev commands, and doc links
 ├── .gitignore                             # Ignores ISO build outputs, package builds, .venv, caches
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                         # PR/main pytest CI suite in archlinux:base-devel
+│       └── build-repo.yml                 # Builds packages/* and publishes [exdexos] to repo-x86_64 Release
 ├── assets/
 │   └── branding/                          # Official ExdexOS logo & banner (PNG + SVG) and fastfetch ASCII logo
-├── docs/                                  # Living documentation, specs, plans, and logs
+├── docs/                                  # Living documentation, specs, plans, roadmap, and logs
 │   ├── README.md                          # Documentation index
+│   ├── roadmap.md                         # Milestones & GPG-signed [exdexos] packages roadmap
 │   ├── project-structure.md               # This file
 │   ├── architecture.md                    # System architecture & locked decisions
 │   ├── setup-log.md                       # Chronological log + session handoff notes

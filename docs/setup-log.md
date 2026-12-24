@@ -97,6 +97,12 @@ This log documents the chronological steps taken to initialize and configure the
    - Fixed `linux-zen.preset` (`c86c7f2`) so `mkinitcpio` loads `/etc/mkinitcpio.conf.d/archiso.conf` and verified live QEMU/KVM boot to KDE Plasma 6 Wayland.
    - Integrated official ExdexOS logo & banner (`assets/branding/`), `README.md` banner, `LOGO=exdexos-logo` + `#3B82F6` accent in `exdex-os-release`, KDE About This System logo (`kcm-about-distrorc`), Syslinux `splash.png`, and system-wide `fastfetch` config (`/etc/xdg/fastfetch/config.jsonc`).
 
+13. **Initialized `exdexos/ExdexOS` on GitHub & Implemented Track B Milestone 2 (Part 1 — `[exdexos]` CI & Pacman Repo)**
+   - Created public repository `https://github.com/exdexos/ExdexOS`, pushed `main` using GitHub noreply author email, and enabled repository ruleset `Protect main branch` (blocking force pushes, branch deletion, and direct pushes without PR + 1 approving review).
+   - Added `.github/workflows/ci.yml` running the full pytest suite (95 tests) as a non-root user inside `archlinux:base-devel` with `[multilib]` enabled on every PR and push to `main`.
+   - Added `.github/workflows/build-repo.yml` dynamically discovering `packages/*/PKGBUILD`, building packages in parallel Arch containers via non-root `makepkg`, merging with unchanged packages from the rolling `repo-x86_64` GitHub Release, running `repo-add exdexos.db.tar.gz`, materializing real `exdexos.db`/`exdexos.files` copies (GitHub Releases does not support symlinks), and publishing assets cleanly.
+   - Wired `[exdexos]` (`SigLevel = Optional TrustAll`, `https://github.com/exdexos/ExdexOS/releases/download/repo-x86_64`) into `iso/airootfs/etc/pacman.conf` and added `docs/roadmap.md` detailing the pre-beta GPG signing & `exdexos-keyring` migration roadmap.
+
 ---
 
 ## Session Handoff — Current State & Next Steps
