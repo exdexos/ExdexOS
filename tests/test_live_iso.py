@@ -366,3 +366,74 @@ def test_airootfs_systemd_mkinitcpio_and_profiledef_permissions_exist() -> None:
             assert (airootfs / rel).exists(), f"Missing {p} in airootfs"
         else:
             assert (airootfs / rel).exists(), f"Missing file_permissions path {p} in airootfs"
+
+
+def test_build_iso_script_syntax_help_and_guards() -> None:
+    script = SCRIPTS_DIR / "build-iso.sh"
+    assert script.is_file(), f"Missing {script}"
+    assert script.stat().st_mode & 0o111, f"{script} must be executable"
+
+    res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+    help_res = subprocess.run([str(script), "--help"], capture_output=True, text=True)
+    assert help_res.returncode == 0, help_res.stderr
+    for flag in ("--clean", "--skip-pkgs", "--only-pkgs"):
+        assert flag in help_res.stdout
+
+    text = script.read_text(encoding="utf-8")
+    assert '"${EUID}" -eq 0' in text or "EUID -eq 0" in text
+    assert "trap " in text
+    assert "sudo pacman -S --needed archiso grub" in text
+
+
+def test_build_iso_missing_archiso_preflight(tmp_path: Path) -> None:
+    script = SCRIPTS_DIR / "build-iso.sh"
+    pacman_before = (ISO_DIR / "pacman.conf").read_text(encoding="utf-8")
+
+    # Provide a fake PATH containing bash/coreutils/makepkg/repo-add stubs but NOT mkarchiso
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "env", "mkdir", "rm", "cp", "mktemp", "id", "cat", "chmod", "chown", "sha256sum", "find", "sort", "head", "sed", "grep", "dirname", "basename", "realpath", "makepkg", "repo-add"):
+        found = shutil.which(tool)
+        if found:
+            (bin_dir / tool).symlink_to(found)
+
+    env = {"PATH": str(bin_dir), "HOME": str(tmp_path)}
+    res = subprocess.run([str(script), "--skip-pkgs"], env=env, capture_output=True, text=True)
+    assert res.returncode != 0
+    combined = res.stdout + res.stderr
+    assert "archiso" in combined.lower()
+    assert (ISO_DIR / "pacman.conf").read_text(encoding="utf-8") == pacman_before
+
+
+def test_test_iso_script_dry_run_uefi_and_bios(tmp_path: Path) -> None:
+    script = SCRIPTS_DIR / "test-iso.sh"
+    assert script.is_file(), f"Missing {script}"
+    assert script.stat().st_mode & 0o111, f"{script} must be executable"
+
+    res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+    dummy_iso = tmp_path / "exdexos-2026.12.24-x86_64.iso"
+    dummy_iso.write_bytes(b"dummy")
+
+    uefi = subprocess.run([str(script), str(dummy_iso), "--dry-run"], capture_output=True, text=True)
+    assert uefi.returncode == 0, uefi.stderr
+    assert "qemu-system-x86_64" in uefi.stdout
+    assert "-enable-kvm" in uefi.stdout
+    assert "-m 4096" in uefi.stdout
+    assert "-smp 4" in uefi.stdout
+    assert "OVMF_CODE.4m.fd" in uefi.stdout
+    assert "virtio" in uefi.stdout
+    assert str(dummy_iso) in uefi.stdout
+
+    bios = subprocess.run(
+        [str(script), str(dummy_iso), "--bios", "--ram", "2048", "--cpus", "2", "--dry-run"],
+        capture_output=True,
+        text=True,
+    )
+    assert bios.returncode == 0, bios.stderr
+    assert "-m 2048" in bios.stdout
+    assert "-smp 2" in bios.stdout
+    assert "OVMF_CODE" not in bios.stdout
