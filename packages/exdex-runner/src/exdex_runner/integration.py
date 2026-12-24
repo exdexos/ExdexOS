@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from exdex_runner.models import SystemCapabilities
@@ -250,11 +251,22 @@ def _manager_desktop_content(exec_bin: str = "exdex-manager") -> str:
     )
 
 
+def resolve_exdex_binary(name: str) -> str:
+    """Resolve an ExdexOS executable via ``PATH`` or next to ``sys.executable`` (e.g. ``.venv/bin``)."""
+    found = shutil.which(name)
+    if found:
+        return found
+    sibling = Path(sys.executable).parent / name
+    if sibling.is_file():
+        return str(sibling)
+    return name
+
+
 def register_user_mime(paths: ExdexPaths, run_xdg_mime: bool = True) -> list[Path]:
     """Install ExdexOS ``.desktop`` handlers into the user's XDG applications dir."""
     paths.applications_dir.mkdir(parents=True, exist_ok=True)
-    run_bin = shutil.which("exdex-run") or "exdex-run"
-    mgr_bin = shutil.which("exdex-manager") or "exdex-manager"
+    run_bin = resolve_exdex_binary("exdex-run")
+    mgr_bin = resolve_exdex_binary("exdex-manager")
 
     runner_desktop = paths.applications_dir / "exdex-runner.desktop"
     manager_desktop = paths.applications_dir / "exdex-manager.desktop"

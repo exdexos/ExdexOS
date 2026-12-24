@@ -45,7 +45,8 @@ def _read_counted_string(data: bytes, offset: int, is_unicode: bool) -> tuple[st
     chunk = data[offset : offset + byte_len]
     offset += byte_len
     encoding = "utf-16le" if is_unicode else "cp1252"
-    return chunk.decode(encoding, errors="replace"), offset
+    text = chunk.decode(encoding, errors="replace").replace("\x00", "")
+    return text, offset
 
 
 def parse_lnk(path: Path | str) -> LnkInfo | None:

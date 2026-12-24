@@ -100,3 +100,18 @@ def test_apply_profile_respects_global_settings_defaults():
 
     game = apply_profile(entry, "gaming", caps, settings=settings)
     assert game.runner == "wine"
+
+
+def test_paths_resolves_localized_desktop_dir_from_user_dirs(tmp_path: Path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Masaüstü"\n', encoding="utf-8")
+    paths = ExdexPaths.from_env(
+        {
+            "HOME": str(tmp_path),
+            "XDG_CONFIG_HOME": str(cfg),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    assert paths.desktop_dir == tmp_path / "Masaüstü"

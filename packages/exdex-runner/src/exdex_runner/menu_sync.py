@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from exdex_runner.inspector import inspect_binary, save_icon_png
+from exdex_runner.integration import resolve_exdex_binary
 from exdex_runner.lnk_parser import parse_lnk
 from exdex_runner.models import AppEntry
 from exdex_runner.paths import ExdexPaths
@@ -27,8 +28,25 @@ def _slugify(value: str) -> str:
 
 
 def _sanitize_single_line(value: str) -> str:
-    """Strip CR/LF characters so single-line .desktop values cannot inject extra keys."""
-    return re.sub(r"[\r\n]+", " ", value).strip()
+    """Strip NUL and CR/LF characters so single-line .desktop values remain valid UTF-8."""
+    no_nul = value.replace("\x00", "")
+    return re.sub(r"[\r\n]+", " ", no_nul).strip()
+
+
+def _safe_desktop_filename(name: str) -> str:
+    """Build a safe human-readable filename for a Linux Desktop ``.desktop`` shortcut."""
+    clean = _sanitize_single_line(name).replace("/", "-").replace("\\", "-")
+    return clean or "Application"
+
+
+def _is_windows_desktop_lnk(lnk_path: Path, prefix_path: Path) -> bool:
+    """Return True if *lnk_path* lives inside a Windows Desktop folder within *prefix_path*."""
+    try:
+        rel_parts = [p.lower() for p in lnk_path.relative_to(prefix_path / "drive_c").parts]
+    except ValueError:
+        return False
+    # e.g. users/<name>/desktop/<file.lnk>
+    return len(rel_parts) >= 4 and rel_parts[0] == "users" and rel_parts[2] == "desktop"
 
 
 def _desktop_exec_quote(arg: str) -> str:
@@ -174,7 +192,7 @@ def create_desktop_entry(
     safe_slug = _slugify(slug)
     desktop_path = paths.applications_dir / f"exdex-{entry.id}-{safe_slug}.desktop"
 
-    runner_bin = shutil.which("exdex-run") or "exdex-run"
+    runner_bin = resolve_exdex_binary("exdex-run")
     exec_parts = [
         _desktop_exec_quote(runner_bin),
         "--app-id",
@@ -182,9 +200,10 @@ def create_desktop_entry(
         "--exe",
         _desktop_exec_quote(str(exe_path)),
     ]
-    if args.strip():
+    clean_args = _sanitize_single_line(args)
+    if clean_args:
         exec_parts.append("--")
-        for token in _split_windows_args(args.strip()):
+        for token in _split_windows_args(clean_args):
             exec_parts.append(_desktop_exec_quote(token))
 
     category = "Game;" if entry.profile == "gaming" else "Utility;"
@@ -212,20 +231,33 @@ def create_desktop_entry(
     return desktop_path
 
 
+def create_linux_desktop_shortcut(
+    menu_desktop_path: Path,
+    paths: ExdexPaths,
+    name: str,
+) -> Path | None:
+    """Mirror a ``.desktop`` file onto the user's Linux Desktop directory as an executable shortcut."""
+    if not paths.desktop_dir.is_dir():
+        return None
+    dest = paths.desktop_dir / f"{_safe_desktop_filename(name)}.desktop"
+    dest.write_text(menu_desktop_path.read_text(encoding="utf-8"), encoding="utf-8")
+    dest.chmod(0o755)
+    return dest
+
+
 def sync_prefix_shortcuts_with_targets(
     entry: AppEntry,
     paths: ExdexPaths,
     before_lnks: set[Path] | None = None,
     refresh_cache: bool = True,
 ) -> list[tuple[Path, Path]]:
-    """Sync new prefix ``.lnk`` files and return ``[(desktop_path, resolved_exe)]``."""
+    """Sync new prefix ``.lnk`` files into the app menu (and Linux Desktop if created on Windows Desktop)."""
     prefix_path = Path(entry.prefix_path)
     current_lnks = snapshot_prefix_lnks(prefix_path)
     target_lnks = sorted(current_lnks - (before_lnks or set()))
 
-    created: list[tuple[Path, Path]] = []
-    seen_targets: set[Path] = set()
-
+    # Group by resolved target .exe so a target with BOTH Start Menu & Desktop .lnk gets both
+    grouped: dict[Path, dict[str, object]] = {}
     for lnk_file in target_lnks:
         info = parse_lnk(lnk_file)
         if info is None or not info.target_windows_path:
@@ -235,10 +267,16 @@ def sync_prefix_shortcuts_with_targets(
             continue
         if is_noise_shortcut(info.name, resolved):
             continue
-        if resolved in seen_targets:
-            continue
-        seen_targets.add(resolved)
+        is_desk = _is_windows_desktop_lnk(lnk_file, prefix_path)
+        if resolved not in grouped:
+            grouped[resolved] = {"info": info, "is_desktop": is_desk}
+        elif is_desk:
+            grouped[resolved]["is_desktop"] = True
 
+    created: list[tuple[Path, Path]] = []
+    for resolved, meta in grouped.items():
+        info = meta["info"]
+        has_win_desktop = bool(meta["is_desktop"])
         shortcut_slug = _slugify(info.name)
         icon_path: Path | None = None
         inspected = inspect_binary(resolved)
@@ -260,6 +298,11 @@ def sync_prefix_shortcuts_with_targets(
         created.append((desktop_path, resolved))
         if str(desktop_path) not in entry.desktop_files:
             entry.desktop_files.append(str(desktop_path))
+
+        if has_win_desktop:
+            linux_desk = create_linux_desktop_shortcut(desktop_path, paths, info.name)
+            if linux_desk is not None and str(linux_desk) not in entry.desktop_files:
+                entry.desktop_files.append(str(linux_desk))
 
     if created and refresh_cache:
         refresh_desktop_caches(paths.applications_dir)

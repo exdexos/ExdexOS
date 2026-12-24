@@ -162,3 +162,76 @@ def test_snapshot_discovers_uppercase_lnk_and_linux_user_dir(tmp_path: Path, mon
 
     snap = snapshot_prefix_lnks(prefix)
     assert upper_lnk in snap
+
+
+def test_desktop_entry_resolves_venv_binary_and_strips_nul_args(tmp_path: Path, monkeypatch):
+    paths = _paths(tmp_path)
+    prefix = paths.prefixes_dir / "npp-1"
+    exe = prefix / "drive_c" / "Program Files" / "Notepad++" / "notepad++.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+
+    fake_venv_bin = tmp_path / "venv" / "bin"
+    fake_venv_bin.mkdir(parents=True)
+    fake_python = fake_venv_bin / "python"
+    fake_python.write_text("", encoding="utf-8")
+    fake_runner = fake_venv_bin / "exdex-run"
+    fake_runner.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_runner.chmod(0o755)
+
+    monkeypatch.setattr("exdex_runner.menu_sync.shutil.which", lambda _name: None)
+    monkeypatch.setattr("exdex_runner.integration.shutil.which", lambda _name: None)
+    monkeypatch.setattr("exdex_runner.integration.sys.executable", str(fake_python))
+
+    entry = AppEntry(id="npp-1", name="Notepad++", source_path=str(exe), prefix_path=str(prefix))
+    desktop = create_desktop_entry(entry, paths, "Notepad++", exe, "notepad", args="\x00")
+    raw = desktop.read_bytes()
+    assert b"\x00" not in raw
+    text = raw.decode("utf-8")
+    assert f"Exec={fake_runner} --app-id npp-1" in text
+    assert " -- " not in text
+
+
+def test_windows_desktop_lnk_mirrors_shortcut_to_linux_desktop_and_cleans_up(tmp_path: Path):
+    desktop_dir = tmp_path / "Masaüstü"
+    desktop_dir.mkdir()
+    paths = ExdexPaths.from_env(
+        {
+            "HOME": str(tmp_path),
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+            "XDG_DESKTOP_DIR": str(desktop_dir),
+        }
+    )
+    paths.ensure_dirs()
+
+    prefix = paths.prefixes_dir / "npp-2"
+    exe = prefix / "drive_c" / "Program Files" / "Notepad++" / "notepad++.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+
+    # Installer creates BOTH Start Menu and Windows Desktop .lnk pointing to the same exe
+    sm_dir = prefix / "drive_c" / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    sm_dir.mkdir(parents=True)
+    (sm_dir / "Notepad++.lnk").write_bytes(_build_lnk(r"C:\Program Files\Notepad++\notepad++.exe"))
+
+    win_desk = prefix / "drive_c" / "users" / "Public" / "Desktop"
+    win_desk.mkdir(parents=True)
+    (win_desk / "Notepad++.lnk").write_bytes(_build_lnk(r"C:\Program Files\Notepad++\notepad++.exe"))
+
+    entry = AppEntry(id="npp-2", name="Notepad++", source_path=str(exe), prefix_path=str(prefix))
+    created = sync_prefix_shortcuts(entry, paths, before_lnks=set(), refresh_cache=False)
+
+    menu_shortcut = paths.applications_dir / "exdex-npp-2-notepad.desktop"
+    linux_desktop_shortcut = desktop_dir / "Notepad++.desktop"
+    assert menu_shortcut in created
+    assert linux_desktop_shortcut.exists()
+    assert linux_desktop_shortcut.stat().st_mode & 0o111  # executable for KDE Desktop trust
+    assert str(menu_shortcut) in entry.desktop_files
+    assert str(linux_desktop_shortcut) in entry.desktop_files
+
+    # Uninstall removes BOTH search menu and Linux Desktop shortcut
+    cleanup_app_artifacts(entry, paths)
+    assert not menu_shortcut.exists()
+    assert not linux_desktop_shortcut.exists()

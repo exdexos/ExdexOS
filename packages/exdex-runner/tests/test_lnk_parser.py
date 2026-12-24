@@ -117,3 +117,19 @@ def test_parse_lnk_rejects_invalid_file(tmp_path: Path):
     bad = tmp_path / "not_a_lnk.lnk"
     bad.write_bytes(b"definitely not a windows shortcut")
     assert parse_lnk(bad) is None
+
+
+def test_parse_lnk_strips_nul_bytes_from_wine_strings(tmp_path: Path):
+    lnk = tmp_path / "Notepad++.lnk"
+    lnk.write_bytes(
+        _build_lnk(
+            r"C:\Program Files\Notepad++\notepad++.exe",
+            working_dir="C:\\Program Files\\Notepad++\x00",
+            arguments="\x00",
+            unicode_strings=True,
+        )
+    )
+    info = parse_lnk(lnk)
+    assert info is not None
+    assert info.arguments == ""
+    assert info.working_dir == r"C:\Program Files\Notepad++"
