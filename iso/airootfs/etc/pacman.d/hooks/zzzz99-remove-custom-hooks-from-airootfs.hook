@@ -1,0 +1,17 @@
+# remove from airootfs!
+# Remove ISO build-only pacman hooks and temporary files once pacstrap finishes.
+
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Cleaning up ExdexOS ISO build-only pacman hooks...
+When = PostTransaction
+Depends = sh
+Depends = coreutils
+Depends = grep
+Exec = /bin/sh -c "rm -f -- /etc/exdex-os-release /etc/pacman.conf.pacnew /etc/locale.gen.pacnew $(grep -Frl 'remove from airootfs' /etc/pacman.d/hooks/)"

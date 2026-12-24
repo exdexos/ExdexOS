@@ -1,0 +1,2 @@
+# Passwordless sudo for wheel group in ExdexOS live session
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

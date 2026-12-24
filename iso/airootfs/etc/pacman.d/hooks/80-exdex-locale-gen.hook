@@ -1,0 +1,12 @@
+# remove from airootfs!
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = glibc
+
+[Action]
+Description = Generating ExdexOS English and Turkish locales (en_US.UTF-8, tr_TR.UTF-8)...
+When = PostTransaction
+Depends = glibc
+Exec = /usr/bin/locale-gen

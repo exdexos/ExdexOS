@@ -1,0 +1,11 @@
+NAME="ExdexOS"
+PRETTY_NAME="ExdexOS"
+ID=exdexos
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://github.com/exdexos/ExdexOS"
+DOCUMENTATION_URL="https://github.com/exdexos/ExdexOS"
+SUPPORT_URL="https://github.com/exdexos/ExdexOS/issues"
+BUG_REPORT_URL="https://github.com/exdexos/ExdexOS/issues"
+LOGO=archlinux-logo

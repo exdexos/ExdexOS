@@ -1,0 +1,8 @@
+# mkinitcpio preset file for ExdexOS Live ISO (linux-zen)
+
+ALL_kver="/boot/vmlinuz-linux-zen"
+
+PRESETS=('archiso')
+
+archiso_config="/etc/mkinitcpio.conf"
+archiso_image="/boot/initramfs-linux-zen.img"

@@ -204,3 +204,165 @@ def test_bootloaders_use_linux_zen_and_exdexos() -> None:
             if len(parts) >= 2 and parts[0].upper() in {"INCLUDE", "CONFIG"}:
                 target = syslinux_dir / parts[1]
                 assert target.is_file(), f"{cfg.name} references missing syslinux file {parts[1]}"
+
+
+def test_airootfs_identity_and_no_os_release_collision() -> None:
+    airootfs = ISO_DIR / "airootfs"
+    assert (airootfs / "etc" / "hostname").read_text(encoding="utf-8").strip() == "exdexos"
+
+    # Must not place /etc/os-release or /usr/lib/os-release directly (collides with filesystem pkg during pacstrap)
+    assert not (airootfs / "etc" / "os-release").exists()
+    assert not (airootfs / "usr" / "lib" / "os-release").exists()
+
+    os_rel = (airootfs / "etc" / "exdex-os-release").read_text(encoding="utf-8")
+    assert 'NAME="ExdexOS"' in os_rel
+    assert "ID=exdexos" in os_rel
+    assert "ID_LIKE=arch" in os_rel
+
+    hook = (airootfs / "etc" / "pacman.d" / "hooks" / "90-exdex-os-release.hook").read_text(encoding="utf-8")
+    assert "# remove from airootfs!" in hook
+    assert "/etc/exdex-os-release" in hook
+    assert "/usr/lib/os-release" in hook
+
+
+def test_airootfs_live_user_auth_and_sddm() -> None:
+    airootfs = ISO_DIR / "airootfs"
+
+    passwd = (airootfs / "etc" / "passwd").read_text(encoding="utf-8")
+    assert "exdex:x:1000:1000:" in passwd
+    assert ":/home/exdex:/bin/bash" in passwd
+
+    shadow = (airootfs / "etc" / "shadow").read_text(encoding="utf-8")
+    exdex_shadow = [line for line in shadow.splitlines() if line.startswith("exdex:")]
+    assert len(exdex_shadow) == 1
+    pw_hash = exdex_shadow[0].split(":")[1]
+    assert pw_hash.startswith(("$6$", "$y$")), f"Expected hashed password for exdex, got {pw_hash!r}"
+
+    group = (airootfs / "etc" / "group").read_text(encoding="utf-8")
+    assert "exdex:x:1000:" in group
+
+    sysusers = (airootfs / "etc" / "sysusers.d" / "exdex-live.conf").read_text(encoding="utf-8")
+    for grp in ("wheel", "audio", "video", "storage", "network", "power"):
+        assert f"m exdex {grp}" in sysusers
+
+    sudoers = (airootfs / "etc" / "sudoers.d" / "10-exdex-live").read_text(encoding="utf-8")
+    assert "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" in sudoers
+
+    sddm = (airootfs / "etc" / "sddm.conf.d" / "10-exdex-autologin.conf").read_text(encoding="utf-8")
+    assert "User=exdex" in sddm
+    assert "Session=plasma" in sddm
+    assert "[Theme]" in sddm
+    assert "Current=breeze" in sddm
+
+
+def test_airootfs_localization_and_hooks() -> None:
+    airootfs = ISO_DIR / "airootfs"
+
+    locale_gen_lines = {
+        line.strip()
+        for line in (airootfs / "etc" / "locale.gen").read_text(encoding="utf-8").splitlines()
+    }
+    assert "en_US.UTF-8 UTF-8" in locale_gen_lines
+    assert "tr_TR.UTF-8 UTF-8" in locale_gen_lines
+
+    locale_conf = (airootfs / "etc" / "locale.conf").read_text(encoding="utf-8")
+    assert "LANG=en_US.UTF-8" in locale_conf
+
+    for kxkb in (
+        airootfs / "etc" / "skel" / ".config" / "kxkbrc",
+        airootfs / "home" / "exdex" / ".config" / "kxkbrc",
+    ):
+        text = kxkb.read_text(encoding="utf-8")
+        assert "Use=true" in text
+        assert "LayoutList=us,tr" in text
+        assert "DisplayNames=EN,TR" in text
+
+    locale_hook = (airootfs / "etc" / "pacman.d" / "hooks" / "80-exdex-locale-gen.hook").read_text(encoding="utf-8")
+    assert "# remove from airootfs!" in locale_hook
+    assert "locale-gen" in locale_hook
+
+    rm_hook = (
+        airootfs / "etc" / "pacman.d" / "hooks" / "zzzz99-remove-custom-hooks-from-airootfs.hook"
+    ).read_text(encoding="utf-8")
+    assert "# remove from airootfs!" in rm_hook
+
+
+def test_airootfs_mime_defaults_and_live_pacman() -> None:
+    airootfs = ISO_DIR / "airootfs"
+
+    live_pacman = (airootfs / "etc" / "pacman.conf").read_text(encoding="utf-8")
+    lower = live_pacman.lower()
+    assert "[core]" in live_pacman
+    assert "[extra]" in live_pacman
+    assert "[multilib]" in live_pacman
+    assert "file://" not in lower
+    assert "cachyos" not in lower
+    assert "exdexos-local" not in lower
+
+    expected_mimes = [
+        "application/x-ms-dos-executable=exdex-runner.desktop",
+        "application/vnd.microsoft.portable-executable=exdex-runner.desktop",
+        "application/x-msdos-program=exdex-runner.desktop",
+        "application/x-msi=exdex-runner.desktop",
+        "x-scheme-handler/http=brave-browser.desktop",
+        "x-scheme-handler/https=brave-browser.desktop",
+        "text/html=brave-browser.desktop",
+    ]
+    for mimeapps in (
+        airootfs / "etc" / "xdg" / "mimeapps.list",
+        airootfs / "etc" / "skel" / ".config" / "mimeapps.list",
+        airootfs / "home" / "exdex" / ".config" / "mimeapps.list",
+    ):
+        text = mimeapps.read_text(encoding="utf-8")
+        for mapping in expected_mimes:
+            assert mapping in text, f"Missing {mapping} in {mimeapps}"
+
+    desktop_launcher = airootfs / "home" / "exdex" / "Desktop" / "exdex-manager.desktop"
+    validator = shutil.which("desktop-file-validate")
+    assert validator is not None
+    res = subprocess.run([validator, str(desktop_launcher)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_airootfs_systemd_mkinitcpio_and_profiledef_permissions_exist() -> None:
+    airootfs = ISO_DIR / "airootfs"
+
+    mkinitcpio_archiso = (airootfs / "etc" / "mkinitcpio.conf.d" / "archiso.conf").read_text(encoding="utf-8")
+    assert "archiso" in mkinitcpio_archiso
+
+    preset = (airootfs / "etc" / "mkinitcpio.d" / "linux-zen.preset").read_text(encoding="utf-8")
+    assert "/boot/vmlinuz-linux-zen" in preset
+    assert "/boot/initramfs-linux-zen.img" in preset
+
+    zram = (airootfs / "etc" / "systemd" / "zram-generator.conf").read_text(encoding="utf-8")
+    assert "[zram0]" in zram
+    assert "zstd" in zram
+
+    sys_dir = airootfs / "etc" / "systemd" / "system"
+    expected_symlinks = {
+        sys_dir / "display-manager.service": "/usr/lib/systemd/system/sddm.service",
+        sys_dir / "multi-user.target.wants" / "NetworkManager.service": "/usr/lib/systemd/system/NetworkManager.service",
+        sys_dir / "multi-user.target.wants" / "bluetooth.service": "/usr/lib/systemd/system/bluetooth.service",
+        sys_dir / "multi-user.target.wants" / "pacman-init.service": "/etc/systemd/system/pacman-init.service",
+        sys_dir / "multi-user.target.wants" / "power-profiles-daemon.service": "/usr/lib/systemd/system/power-profiles-daemon.service",
+        sys_dir / "multi-user.target.wants" / "qemu-guest-agent.service": "/usr/lib/systemd/system/qemu-guest-agent.service",
+        sys_dir / "multi-user.target.wants" / "exdex-flathub.service": "/etc/systemd/system/exdex-flathub.service",
+        sys_dir / "sysinit.target.wants" / "systemd-timesyncd.service": "/usr/lib/systemd/system/systemd-timesyncd.service",
+    }
+    for link_path, target in expected_symlinks.items():
+        assert link_path.is_symlink(), f"Expected symlink at {link_path}"
+        assert str(link_path.readlink()) == target
+
+    # Every file_permissions entry in profiledef.sh must exist in airootfs/
+    profiledef_text = (ISO_DIR / "profiledef.sh").read_text(encoding="utf-8")
+    import re
+
+    perm_paths = re.findall(r'\["([^"]+)"\]="[^"]+"', profiledef_text)
+    assert perm_paths, "Expected file_permissions entries in profiledef.sh"
+    for p in perm_paths:
+        rel = p.lstrip("/")
+        if rel == "root":
+            # /root is created by filesystem pkg or airootfs; verify if present or tracked
+            assert (airootfs / rel).exists(), f"Missing {p} in airootfs"
+        else:
+            assert (airootfs / rel).exists(), f"Missing file_permissions path {p} in airootfs"
