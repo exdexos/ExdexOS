@@ -18,7 +18,7 @@ ExdexOS officially ships with **English (`en`)** and **Turkish (`tr`)** as its p
 - **Track B (`iso/` — Minimal KDE Plasma + `linux-zen` `archiso`):**
   - **Milestone 1 (Live ISO) Verified & Booted (19/19 ISO profile & script tests; 91/91 total tests passing):** Pure-Arch `archiso` v92 profile (`bios.syslinux` + `uefi.grub`), `linux-zen`, Minimal KDE Plasma 6 (Wayland) with SDDM auto-login (`exdex`), official Brave package (`packages/brave-bin/`), ExdexOS branding (logo, banner, `kcm-about-distrorc`, Syslinux splash, and `fastfetch` config), open-source 64-bit/32-bit Mesa/Vulkan + Nouveau, EN/TR precompiled locales & US/Turkish Q keyboard switcher, preinstalled `exdex-runner` v1.0.0 + Wine/`umu-launcher`/gaming stack, `zram-generator`, `scripts/build-iso.sh`, and `scripts/test-iso.sh` (QEMU/KVM).
   - **Milestone 2 (Part 1 — `[exdexos]` CI & Pacman Repo):** GitHub Actions PR test suite (`.github/workflows/ci.yml`) and automated `[exdexos]` pacman repository publisher (`.github/workflows/build-repo.yml` -> `repo-x86_64` GitHub Release), wired into live `/etc/pacman.conf` (unsigned during v0.1; see **GPG Signing Roadmap** below).
-  - **Milestone 2 (Part 2 — Next):** Online Calamares installer (`packages/calamares/`), Btrfs subvolumes (`@`, `@home`, `@log`, `@cache`, `@.snapshots`), GRUB + `grub-btrfs` + `snapper` + `snap-pac`, and optional NVIDIA (`nvidia-open-dkms`) setup.
+  - **Milestone 2 (Part 2 — Online Calamares Installer):** Calamares `v3.4.3` (`packages/calamares/`) + self-contained `exdex-calamares-config` (`packages/exdex-calamares-config/`) with custom `pacstrap` online installer module, Btrfs subvolumes (`@`, `@home`, `@log`, `@cache`, `@.snapshots`), GRUB + `grub-btrfs` + `snapper` + `snap-pac`, ExdexOS branding + bilingual EN/TR desktop launcher, optional `netinstall` software groups (Gaming & Proton Suite, NVIDIA Open Kernel Driver `nvidia-open-dkms` with automatic `nvidia_drm.modeset=1`, Multimedia, Developer Essentials), and QEMU virtual disk install testing (`scripts/test-iso.sh --disk`).
 
 ## Build & Boot-Test the ExdexOS Live ISO (Track B Milestone 1)
 ```bash
@@ -31,8 +31,11 @@ sudo pacman -S --needed archiso grub python-build python-installer python-pytest
 # 3. Boot-test the generated ISO in QEMU/KVM (UEFI default; pass --bios for legacy BIOS)
 ./scripts/test-iso.sh
 
-# Run full repository automated tests (ISO profile + exdex-runner)
-QT_QPA_PLATFORM=offscreen packages/exdex-runner/.venv/bin/pytest tests/test_live_iso.py packages/exdex-runner/tests -v
+# 4. Boot-test and perform a full Calamares installation onto a 30 GiB QCOW2 virtual disk
+./scripts/test-iso.sh --disk exdexos-test.qcow2 --disk-size 30G
+
+# Run full repository automated tests (ISO profile + CI/repo + Calamares + exdex-runner)
+QT_QPA_PLATFORM=offscreen packages/exdex-runner/.venv/bin/pytest tests/ packages/exdex-runner/tests -v
 ```
 
 ## Install `exdex-runner` via `PKGBUILD` (Arch Linux / ExdexOS)

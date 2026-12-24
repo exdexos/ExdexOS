@@ -1,0 +1,35 @@
+# ExdexOS Calamares Branding Descriptor
+---
+componentName: exdexos
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 960px,640px
+windowPlacement: center
+
+strings:
+  productName: ExdexOS
+  shortProductName: ExdexOS
+  version: "Rolling"
+  shortVersion: "Rolling"
+  versionedName: "ExdexOS Rolling"
+  shortVersionedName: "ExdexOS"
+  bootloaderEntryName: ExdexOS
+  productUrl: https://github.com/exdexos/ExdexOS
+  supportUrl: https://github.com/exdexos/ExdexOS/issues
+  knownIssuesUrl: https://github.com/exdexos/ExdexOS/issues
+  releaseNotesUrl: https://github.com/exdexos/ExdexOS/releases
+
+images:
+  productLogo: "exdexos-logo.png"
+  productIcon: "exdexos-logo.png"
+  productWelcome: "exdexos-banner.png"
+
+slideshow: "show.qml"
+slideshowAPI: 2
+
+style:
+  SidebarBackground: "#0F172A"
+  SidebarText: "#E2E8F0"
+  SidebarTextCurrent: "#FFFFFF"
+  SidebarBackgroundCurrent: "#3B82F6"

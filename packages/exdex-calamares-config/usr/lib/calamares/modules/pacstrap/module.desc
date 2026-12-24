@@ -1,0 +1,6 @@
+# ExdexOS Custom Online Pacstrap Job Module
+---
+type: "job"
+name: "pacstrap"
+interface: "python"
+script: "main.py"

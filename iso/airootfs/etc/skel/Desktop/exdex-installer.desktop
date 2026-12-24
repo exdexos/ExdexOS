@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Install ExdexOS
+Name[tr]=ExdexOS'u Kur
+GenericName=System Installer
+GenericName[tr]=Sistem Kurucu
+Comment=Install ExdexOS to your disk with Calamares
+Comment[tr]=ExdexOS'u Calamares ile diskinize kurun
+Exec=pkexec /usr/bin/calamares
+Icon=exdexos-logo
+Terminal=false
+Categories=System;
+Keywords=install;calamares;exdexos;setup;kurulum;
+StartupNotify=true

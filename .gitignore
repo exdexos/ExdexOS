@@ -10,11 +10,13 @@ iso/local-repo/
 packages/*/pkg/
 packages/*/src/
 packages/brave-bin/*.zip
+packages/calamares/*.tar.gz
 *.pkg.tar.zst
 *.pkg.tar.xz
 *.pkg.tar.zst.sig
 *.src.tar.gz
 *.src.tar.zst
+*.qcow2
 
 # Python / Node / Rust common artifacts
 __pycache__/

@@ -120,7 +120,9 @@ lib32-libva
 lib32-ocl-icd
 lib32-sqlite
 
-# --- 7. Minimal CLI Utilities ---
+# --- 7. Online Installer (Calamares) & Minimal CLI Utilities ---
+calamares
+exdex-calamares-config
 fastfetch
 git
 nano
