@@ -5,8 +5,10 @@ This document describes the current layout of the `ExdexOS` repository so every 
 ```text
 ExdexOS/
 ├── GEMINI.md                              # Project rules, locked tech stack, Conventional Commits policy
-├── README.md                              # Overview, status, quick dev commands, and doc links
+├── README.md                              # Overview, banner, status, quick dev commands, and doc links
 ├── .gitignore                             # Ignores ISO build outputs, package builds, .venv, caches
+├── assets/
+│   └── branding/                          # Official ExdexOS logo & banner (PNG + SVG) and fastfetch ASCII logo
 ├── docs/                                  # Living documentation, specs, plans, and logs
 │   ├── README.md                          # Documentation index
 │   ├── project-structure.md               # This file

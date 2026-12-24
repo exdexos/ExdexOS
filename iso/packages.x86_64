@@ -121,6 +121,7 @@ lib32-ocl-icd
 lib32-sqlite
 
 # --- 7. Minimal CLI Utilities ---
+fastfetch
 git
 nano
 curl

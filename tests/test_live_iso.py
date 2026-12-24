@@ -523,3 +523,58 @@ def test_test_iso_spice_localhost_and_audio_fallback(tmp_path: Path) -> None:
     assert "addr=127.0.0.1" in spice.stdout
     # Without a PulseAudio socket or PULSE_SERVER, audio must fall back to none
     assert "-audiodev none,id=snd0" in spice.stdout
+
+
+def test_branding_assets_and_fastfetch_config(tmp_path: Path) -> None:
+    branding_dir = REPO_ROOT / "assets" / "branding"
+    for name in (
+        "ExdexOS-Logo.png",
+        "ExdexOS-Logo.svg",
+        "ExdexOS-Banner.png",
+        "ExdexOS-Banner.svg",
+        "fastfetch-logo.txt",
+    ):
+        assert (branding_dir / name).is_file(), f"Missing repo branding asset {branding_dir / name}"
+
+    # README references banner
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "assets/branding/ExdexOS-Banner.png" in readme
+
+    # ISO package list includes fastfetch
+    pkgs = _parse_package_list(ISO_DIR / "packages.x86_64")
+    assert "fastfetch" in pkgs
+
+    # ISO airootfs branding files and os-release LOGO/ANSI_COLOR
+    airootfs = ISO_DIR / "airootfs"
+    assert (airootfs / "usr" / "share" / "pixmaps" / "exdexos-logo.png").is_file()
+    assert (airootfs / "usr" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "exdexos-logo.svg").is_file()
+    assert (airootfs / "usr" / "share" / "exdexos" / "branding" / "ExdexOS-Logo.png").is_file()
+    assert (airootfs / "usr" / "share" / "exdexos" / "branding" / "ExdexOS-Banner.png").is_file()
+    assert (airootfs / "usr" / "share" / "exdexos" / "branding" / "fastfetch-logo.txt").is_file()
+    assert (ISO_DIR / "syslinux" / "splash.png").is_file()
+
+    os_rel = (airootfs / "etc" / "exdex-os-release").read_text(encoding="utf-8")
+    assert "LOGO=exdexos-logo" in os_rel
+    assert 'ANSI_COLOR="38;2;59;130;246"' in os_rel
+
+    about_distro = (airootfs / "etc" / "xdg" / "kcm-about-distrorc").read_text(encoding="utf-8")
+    assert "LogoPath=/usr/share/pixmaps/exdexos-logo.png" in about_distro
+
+    # Fastfetch config exists, references the installed logo, and executes cleanly via real fastfetch
+    ff_cfg = airootfs / "etc" / "xdg" / "fastfetch" / "config.jsonc"
+    assert ff_cfg.is_file(), f"Missing {ff_cfg}"
+    ff_text = ff_cfg.read_text(encoding="utf-8")
+    assert "/usr/share/exdexos/branding/fastfetch-logo.txt" in ff_text
+    assert "38;2;59;130;246" in ff_text
+
+    fastfetch_bin = shutil.which("fastfetch")
+    if fastfetch_bin:
+        local_logo = airootfs / "usr" / "share" / "exdexos" / "branding" / "fastfetch-logo.txt"
+        test_cfg = tmp_path / "config.jsonc"
+        test_cfg.write_text(
+            ff_text.replace("/usr/share/exdexos/branding/fastfetch-logo.txt", str(local_logo)),
+            encoding="utf-8",
+        )
+        res = subprocess.run([fastfetch_bin, "--config", str(test_cfg), "--pipe"], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        assert "██████" in res.stdout
