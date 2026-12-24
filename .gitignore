@@ -7,9 +7,12 @@ iso/out/
 
 # Arch packages & build directories
 packages/*/pkg/
+packages/*/src/
 *.pkg.tar.zst
 *.pkg.tar.xz
 *.pkg.tar.zst.sig
+*.src.tar.gz
+*.src.tar.zst
 
 # Python / Node / Rust common artifacts
 __pycache__/
