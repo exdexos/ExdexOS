@@ -1,0 +1,200 @@
+name: Build & Publish [exdexos] Pacman Repo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/**"
+      - ".github/workflows/build-repo.yml"
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Comma-separated package names under packages/ to rebuild, or 'all'"
+        required: true
+        default: "all"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: exdexos-repo-x86_64
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    name: Discover packages
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.find.outputs.packages }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build package matrix
+        id: find
+        env:
+          INPUT_PACKAGES: ${{ inputs.packages || 'all' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+
+          all_pkgs = sorted(p.parent.name for p in pathlib.Path("packages").glob("*/PKGBUILD"))
+          req = os.environ.get("INPUT_PACKAGES", "all").strip()
+          if not req or req == "all":
+              selected = all_pkgs
+          else:
+              wanted = [item.strip() for item in req.split(",") if item.strip()]
+              unknown = [w for w in wanted if w not in all_pkgs]
+              if unknown:
+                  print(f"Unknown package(s): {unknown}. Available: {all_pkgs}", file=sys.stderr)
+                  sys.exit(1)
+              selected = wanted
+
+          print("Selected packages:", selected)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"packages={json.dumps(selected)}\n")
+          PY
+
+  build:
+    name: Build ${{ matrix.pkg }}
+    needs: discover
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: ${{ fromJson(needs.discover.outputs.packages) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable [multilib] and prepare non-root builder
+        run: |
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm --needed base-devel git sudo
+          useradd -m -G wheel builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
+
+      - name: Build package via makepkg
+        run: |
+          mkdir -p /tmp/build /tmp/out
+          cp -a "packages/${{ matrix.pkg }}" "/tmp/build/${{ matrix.pkg }}"
+          chown -R builder:builder /tmp/build /tmp/out
+          sudo -u builder env \
+            HOME=/home/builder \
+            PKGDEST=/tmp/out \
+            QT_QPA_PLATFORM=offscreen \
+            bash -c "cd '/tmp/build/${{ matrix.pkg }}' && makepkg -sfc --noconfirm"
+          ls -lh /tmp/out/
+
+      - name: Upload built package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.pkg }}
+          path: /tmp/out/*.pkg.tar.*
+          if-no-files-found: error
+
+  publish:
+    name: Publish [exdexos] to GitHub Releases
+    needs: [discover, build]
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: repo-x86_64
+      REPO_NAME: exdexos
+    steps:
+      - name: Install repo tools (pacman + github-cli)
+        run: |
+          pacman -Syu --noconfirm --needed github-cli pacman tar zstd
+
+      - name: Download newly built package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: /tmp/new-pkgs
+          merge-multiple: true
+
+      - name: Merge with existing release packages, run repo-add, and publish
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/existing-pkgs /tmp/repo-staging
+
+          # Collect pkgnames rebuilt in this run by reading .PKGINFO from each new archive
+          declare -A REBUILT_PKGS=()
+          shopt -s nullglob
+          for pkgfile in /tmp/new-pkgs/*.pkg.tar.*; do
+            pkgname="$(tar -xOaf "${pkgfile}" .PKGINFO | awk -F' = ' '$1=="pkgname"{print $2; exit}')"
+            REBUILT_PKGS["${pkgname}"]=1
+            cp -f "${pkgfile}" /tmp/repo-staging/
+          done
+
+          # Preserve unchanged packages from the existing rolling release
+          RELEASE_EXISTS=false
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+            gh release download "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --pattern '*.pkg.tar.*' \
+              --dir /tmp/existing-pkgs || true
+
+            for oldfile in /tmp/existing-pkgs/*.pkg.tar.*; do
+              oldname="$(tar -xOaf "${oldfile}" .PKGINFO | awk -F' = ' '$1=="pkgname"{print $2; exit}')"
+              if [[ -z "${REBUILT_PKGS[${oldname}]:-}" ]]; then
+                cp -f "${oldfile}" /tmp/repo-staging/
+              fi
+            done
+          fi
+
+          # Generate pacman repository database
+          cd /tmp/repo-staging
+          repo-add "${REPO_NAME}.db.tar.gz" *.pkg.tar.*
+
+          # GitHub Releases does not support symlinks: replace .db/.files symlinks with real copies
+          rm -f "${REPO_NAME}.db" "${REPO_NAME}.files"
+          cp -f "${REPO_NAME}.db.tar.gz" "${REPO_NAME}.db"
+          cp -f "${REPO_NAME}.files.tar.gz" "${REPO_NAME}.files"
+
+          ls -lh /tmp/repo-staging/
+
+          RELEASE_NOTES=$(cat <<'EOF'
+          Rolling Arch Linux `x86_64` pacman repository for **ExdexOS** (automated via GitHub Actions).
+
+          > **Note:** Packages are currently unsigned during v0.1 (`SigLevel = Optional TrustAll`). See the **Security Roadmap** in `README.md` for the upcoming GPG signing & `exdexos-keyring` milestone.
+
+          ### `/etc/pacman.conf`
+          ```ini
+          [exdexos]
+          SigLevel = Optional TrustAll
+          Server = https://github.com/exdexos/ExdexOS/releases/download/repo-x86_64
+          ```
+          EOF
+          )
+
+          if [[ "${RELEASE_EXISTS}" == false ]]; then
+            gh release create "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "ExdexOS Pacman Repository (x86_64)" \
+              --notes "${RELEASE_NOTES}" \
+              /tmp/repo-staging/*
+          else
+            # Remove obsolete assets that are no longer in /tmp/repo-staging
+            mapfile -t REMOTE_ASSETS < <(gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
+            for asset in "${REMOTE_ASSETS[@]}"; do
+              if [[ ! -e "/tmp/repo-staging/${asset}" ]]; then
+                gh release delete-asset "${RELEASE_TAG}" "${asset}" --repo "${GITHUB_REPOSITORY}" --yes
+              fi
+            done
+
+            gh release upload "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber \
+              /tmp/repo-staging/*
+            gh release edit "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --notes "${RELEASE_NOTES}"
+          fi

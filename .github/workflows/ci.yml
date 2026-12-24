@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Automated Tests (Arch Linux)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable [multilib] and install test dependencies
+        run: |
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm --needed \
+            python \
+            python-pytest \
+            python-pefile \
+            python-yaml \
+            pyside6 \
+            desktop-file-utils \
+            fastfetch \
+            qemu-system-x86 \
+            edk2-ovmf \
+            git \
+            curl \
+            tar \
+            gzip \
+            sudo
+
+      - name: Validate workflow YAML files
+        run: |
+          python -c '
+          import pathlib, yaml
+          for path in sorted(pathlib.Path(".github/workflows").glob("*.yml")):
+              yaml.safe_load(path.read_text(encoding="utf-8"))
+              print(f"OK: {path}")
+          '
+
+      - name: Run full pytest suite as non-root user
+        run: |
+          useradd -m tester
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sudo -u tester env \
+            HOME=/home/tester \
+            QT_QPA_PLATFORM=offscreen \
+            PYTHONPATH="$GITHUB_WORKSPACE/packages/exdex-runner" \
+            pytest tests/test_live_iso.py tests/test_ci_repo.py packages/exdex-runner/tests -v
