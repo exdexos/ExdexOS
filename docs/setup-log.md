@@ -86,16 +86,27 @@ This log documents the chronological steps taken to initialize and configure the
    - Added `scripts/build-pkg.sh` helper for building/installing ExdexOS packages via `makepkg`, updated `.gitignore` for `packages/*/src/`, and documented English/Turkish primary language policy across `GEMINI.md`, `README.md`, `docs/architecture.md`, and `docs/project-structure.md`.
    - Verified **72/72 pytest tests passing**, clean `desktop-file-validate`, and valid `makepkg --printsrcinfo`.
 
+12. **Implemented Track B Milestone 1 — Bootable ExdexOS Live ISO (`archiso` v92)**
+   - Approved design spec (`docs/specs/2026-12-24-exdexos-live-iso-design.md`) and TDD plan (`docs/plans/2026-12-24-exdexos-live-iso.md`), splitting Track B cleanly into Milestone 1 (bootable Live ISO) and Milestone 2 (Calamares + Btrfs/Snapper installation + NVIDIA auto-setup).
+   - Added `packages/brave-bin/` packaging Brave's official `1.101.68` `linux-amd64.zip` release with verified SHA-256 checksum, `--ozone-platform-hint=auto` Wayland wrapper, hicolor icons, and bilingual EN/TR `.desktop` entry; verified full `makepkg -fc` and `repo-add` build into `iso/local-repo/`.
+   - Built pure-Arch `archiso` v92 profile under `iso/`:
+     - `profiledef.sh` (`exdexos`, `bios.syslinux` + `uefi.grub`, `zstd` squashfs, explicit non-recursive `file_permissions`), pure-Arch `pacman.conf`, categorized `packages.x86_64` (every Arch package verified against `core`/`extra`/`multilib`), and `linux-zen` GRUB + Syslinux bootloader configs.
+     - Declarative `iso/airootfs/`: OS identity applied via self-cleaning `# remove from airootfs!` pacman hook (avoiding `filesystem` package `/usr/lib/os-release` collision), live user `exdex` (`uid=1000`, `sysusers.d/exdex-live.conf` group membership, passwordless `%wheel` sudo), SDDM auto-login into KDE Plasma 6 Wayland (`breeze`), precompiled `en_US.UTF-8` & `tr_TR.UTF-8` locales (`80-exdex-locale-gen.hook`), US + Turkish Q Plasma keyboard layouts (`kxkbrc`), system-wide & user MIME defaults (`.exe`/`.msi` -> `exdex-runner.desktop`, `http`/`https` -> `brave-browser.desktop`), Desktop shortcut for `exdex-manager`, `zram-generator` (`zstd`), Flathub one-shot unit, `pacman-init.service`, and clean pure-Arch live `/etc/pacman.conf`.
+   - Added `scripts/build-iso.sh` (non-root `makepkg` + `repo-add` into `iso/local-repo/`, temporary `pacman.conf` injected via `mkarchiso -C` without mutating tracked files, `.sha256` generation) and `scripts/test-iso.sh` (QEMU/KVM UEFI OVMF default + `--bios` + `--dry-run`).
+   - Added `tests/test_live_iso.py` (16 automated verification checks) alongside Track A's 72 tests (**88/88 passing**).
+
 ---
 
 ## Session Handoff — Current State & Next Steps
 
-### What Is Ready on `main` (`e71afcd`)
-- Clean Git history with Conventional Commits (`main` branch, working tree clean).
-- `packages/exdex-runner/` v0.1 is complete, tested (`54 passed`), and installed editable in `packages/exdex-runner/.venv` (Python 3.13 + `PySide6-Essentials` + `pefile` + `pytest`).
-- Host dev machine is Arch-based (**CachyOS**) with GNOME Wayland, `wine`, `umu-run`, `gamescope`, `mangohud`, `bwrap`, `magick`, and `uv` available.
+### What Is Ready
+- Track A (`packages/exdex-runner/`) v1.0.0 complete (72 passing tests).
+- Track B Milestone 1 (`iso/`, `packages/brave-bin/`, `scripts/build-iso.sh`, `scripts/test-iso.sh`, `tests/test_live_iso.py`) complete and verified (88/88 total pytest checks passing; `brave-bin` compiled & indexed into `iso/local-repo/`).
+- Host dev machine has `qemu-system-x86_64`, `/dev/kvm`, and `OVMF` ready; one-time `sudo pacman -S --needed archiso grub python-build python-installer python-pytest pyside6` is needed on the host before running `./scripts/build-iso.sh`.
 
-### Suggested Next Steps in the New Session
-1. **Finish live verification of `exdex-runner`:** Confirm Notepad++ launches cleanly from the app menu, test an `.msi` installer (e.g., 7-Zip) with *"Create Shortcut on Desktop"* checked (verifying `/home/fiatsiz/Masaüstü/*.desktop`), test a portable `.exe` (e.g., PuTTY) in ephemeral mode, and test a small DirectX app/game under the Gaming (`umu-run`) profile.
-2. **Start Track B (`iso/`):** Design and build the minimal `archiso` profile (Minimal KDE Plasma + `linux-zen` + `[multilib]` + `exdex-runner` + Calamares Btrfs/Snapper setup) and boot-test it in QEMU/KVM.
-3. **Set up `[exdexos]` CI repo:** Add a GitHub Actions workflow to build `packages/exdex-runner/PKGBUILD` and publish the custom pacman repo to GitHub Releases/Pages.
+### Suggested Next Steps
+1. **Build & boot-test the Milestone 1 Live ISO:**
+   - Install host build prereqs: `sudo pacman -S --needed archiso grub python-build python-installer python-pytest pyside6`
+   - Build ISO: `./scripts/build-iso.sh`
+   - Boot in QEMU/KVM: `./scripts/test-iso.sh` (and verify `linux-zen`, SDDM auto-login to Plasma Wayland, EN/TR locale & keyboard switcher, Brave, `exdex-manager`, and `.exe` double-click).
+2. **Start Track B Milestone 2:** Package Calamares under `packages/`, configure Btrfs subvolumes + bootable Snapper snapshots + `nvidia-open-dkms` hardware auto-setup, and add the GitHub Actions `[exdexos]` pacman repository workflow.

@@ -11,7 +11,24 @@ ExdexOS officially ships with **English (`en`)** and **Turkish (`tr`)** as its p
   - Named Wine & Proton discovery (`wine --version`, `compatibilitytool.vdf`, Steam/Flatpak/secondary Steam libraries, Lutris, Heroic, Bottles, `/opt`) with quick selection in the double-click prompt, App Manager, Settings, and Global Preferences.
   - Full **English & Turkish** UI localization with live switching and bilingual `.desktop` entries.
   - PE/MSI installer detection (MSI, Inno Setup, NSIS, WiX, InstallShield, Squirrel, SFX), icon extraction, isolated per-app prefixes, dual-runner (`wine` + `umu-run`/Proton), `bwrap` sandboxing, ephemeral standalone runs, existing-prefix installs, KDE/GNOME search menu sync, Linux Desktop shortcut mirroring, and production-ready Arch `PKGBUILD` + `exdex-runner.install`.
-- **Track B (`iso/` — Minimal KDE Plasma + `linux-zen` `archiso`):** Next workstream.
+- **Track B (`iso/` — Minimal KDE Plasma + `linux-zen` `archiso`):**
+  - **Milestone 1 (Live ISO) Ready (16/16 ISO profile & script tests; 88/88 total tests passing):** Pure-Arch `archiso` v92 profile (`bios.syslinux` + `uefi.grub`), `linux-zen`, Minimal KDE Plasma 6 (Wayland) with SDDM auto-login (`exdex`), official Brave package (`packages/brave-bin/`), open-source 64-bit/32-bit Mesa/Vulkan + Nouveau, EN/TR precompiled locales & US/Turkish Q keyboard switcher, preinstalled `exdex-runner` v1.0.0 + Wine/`umu-launcher`/gaming stack, `zram-generator`, `scripts/build-iso.sh`, and `scripts/test-iso.sh` (QEMU/KVM).
+  - **Milestone 2 (Next):** Calamares installer with Btrfs subvolumes, bootable Snapper snapshots, NVIDIA (`nvidia-open-dkms`) hardware setup, and GitHub Actions `[exdexos]` pacman repository.
+
+## Build & Boot-Test the ExdexOS Live ISO (Track B Milestone 1)
+```bash
+# 1. Install host build prerequisites (Arch Linux, one-time)
+sudo pacman -S --needed archiso grub python-build python-installer python-pytest pyside6
+
+# 2. Build local packages (exdex-runner + brave-bin) and generate the ISO
+./scripts/build-iso.sh
+
+# 3. Boot-test the generated ISO in QEMU/KVM (UEFI default; pass --bios for legacy BIOS)
+./scripts/test-iso.sh
+
+# Run full repository automated tests (ISO profile + exdex-runner)
+QT_QPA_PLATFORM=offscreen packages/exdex-runner/.venv/bin/pytest tests/test_live_iso.py packages/exdex-runner/tests -v
+```
 
 ## Install `exdex-runner` via `PKGBUILD` (Arch Linux / ExdexOS)
 ```bash
@@ -49,3 +66,5 @@ QT_QPA_PLATFORM=offscreen .venv/bin/pytest -v
 - [Setup & Initialization Log](docs/setup-log.md)
 - [`exdex-runner` Design Spec](docs/specs/2026-12-24-exdex-runner-design.md)
 - [`exdex-runner` Implementation Plan](docs/plans/2026-12-24-exdex-runner.md)
+- [ExdexOS Live ISO (M1) Design Spec](docs/specs/2026-12-24-exdexos-live-iso-design.md)
+- [ExdexOS Live ISO (M1) Implementation Plan](docs/plans/2026-12-24-exdexos-live-iso.md)

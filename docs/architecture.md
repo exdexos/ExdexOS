@@ -90,6 +90,8 @@ All core architectural choices for ExdexOS v0.1 are now finalized:
 | **ExdexOS App & GUI Stack** | Python + PySide6 (Qt 6) | Native KDE Plasma integration, fast 2-person development, strong PE inspection ecosystem (`pefile`). |
 | **Updates & Safety** | Btrfs + Snapper bootable pre-update snapshots + GUI updater | Automatic pre-update snapshots exposed in boot menu for fast rollback; KDE Discover (Flatpak) + lightweight pacman update helper. |
 | **Custom Package Repo (`[exdexos]`)** | GitHub Actions + GitHub Releases / Pages | Automated `PKGBUILD` builds and `repo-add` publishing with zero server maintenance. |
+| **Default Browser** | Brave (`packages/brave-bin/`) | Packaged from official Brave GitHub Linux `amd64` releases into `[exdexos-local]` / `[exdexos]` with `--ozone-platform-hint=auto` Wayland wrapper and bilingual EN/TR `.desktop` entry. |
+| **Live ISO Boot & GPU (M1)** | Hybrid UEFI GRUB + BIOS Syslinux; Open-source Mesa/Vulkan + Nouveau | Pure Arch repos (`core`, `extra`, `multilib`) + local `[exdexos-local]` build repo; `nvidia-open-dkms` auto-setup deferred to Milestone 2 (Calamares). |
 | **Primary Languages** | English (`en`) & Turkish (`tr`) | Auto-detected from system locale (`LANG`/`LC_ALL`), switchable live in ExdexOS GUI tools and persisted in `~/.config/exdex/settings.json`; `.desktop` entries ship bilingual metadata. |
 
 ---
@@ -97,4 +99,6 @@ All core architectural choices for ExdexOS v0.1 are now finalized:
 ## 8. Workstreams & Progress
 ExdexOS is split into two independent tracks:
 1. **Track A — `exdex-runner` (Python + PySide6 `.exe` Integration):** **v1.0.0 Ready** (72 passing tests; named Wine/Proton discovery & quick selection across all dialogs; full English & Turkish localization; production `PKGBUILD` + `exdex-runner.install` + `scripts/build-pkg.sh`; verified live with Notepad++ installer on Arch/CachyOS + GNOME/Wayland).
-2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):** **Next up.** Build a minimal bootable ExdexOS ISO testable in QEMU/KVM, then integrate `exdex-runner` (`1.0.0`), English/Turkish system locales, Calamares (Btrfs + Snapper snapshots), daily-driver defaults, and the `[exdexos]` GitHub Actions pacman repository.
+2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):**
+   - **Milestone 1 (Live ISO — Implemented & Verified Locally):** `archiso` v92 profile under `iso/`, `packages/brave-bin/` official binary PKGBUILD, `scripts/build-iso.sh` (non-root `makepkg` + `repo-add` + `sudo mkarchiso`), `scripts/test-iso.sh` (QEMU/KVM UEFI + BIOS), and 16 automated profile/script pytest checks (88/88 total tests passing). Ready to build the full `.iso` and boot-test in QEMU once host prerequisites (`archiso`, `grub`, Python build deps) are installed.
+   - **Milestone 2 (Next):** Calamares packaging in `packages/`, Btrfs subvolumes, bootloader + Snapper bootable pre-update snapshots, `nvidia-open-dkms` hardware auto-setup, and `[exdexos]` GitHub Actions pacman repository publishing.

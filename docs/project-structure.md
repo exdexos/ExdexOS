@@ -13,11 +13,20 @@ ExdexOS/
 │   ├── architecture.md                    # System architecture & locked decisions
 │   ├── setup-log.md                       # Chronological log + session handoff notes
 │   ├── specs/
-│   │   └── 2026-12-24-exdex-runner-design.md
+│   │   ├── 2026-12-24-exdex-runner-design.md
+│   │   └── 2026-12-24-exdexos-live-iso-design.md
 │   └── plans/
-│       └── 2026-12-24-exdex-runner.md
-├── iso/                                   # (Next: Track B) archiso profile (Minimal KDE + linux-zen + Calamares)
+│       ├── 2026-12-24-exdex-runner.md
+│       └── 2026-12-24-exdexos-live-iso.md
+├── iso/                                   # Track B (M1) — archiso v92 profile (Minimal KDE + linux-zen + EN/TR)
+│   ├── profiledef.sh                      # ISO metadata, bootmodes (bios.syslinux + uefi.grub), file_permissions
+│   ├── pacman.conf                        # Clean pure-Arch pacman.conf template (core, extra, multilib)
+│   ├── packages.x86_64                    # Categorized minimal Live ISO package manifest
+│   ├── grub/                              # UEFI GRUB boot configs (linux-zen)
+│   ├── syslinux/                          # Legacy BIOS Syslinux boot configs (linux-zen)
+│   └── airootfs/                          # Declarative live overlay (KDE, SDDM, EN/TR, MIME, zram, systemd, hooks)
 ├── packages/                              # ExdexOS-maintained packages and PKGBUILDs
+│   ├── brave-bin/                         # Official Brave Linux amd64 binary PKGBUILD (Wayland wrapper + EN/TR .desktop)
 │   └── exdex-runner/                      # Track A — v1.0.0 Windows .exe/.msi integration & Wine/Proton GUI (EN/TR)
 │       ├── pyproject.toml                 # Python packaging (v1.0.0; pefile, PySide6-Essentials, pytest)
 │       ├── PKGBUILD                       # Arch Linux package recipe (stages cleanly in $srcdir, runs check())
@@ -49,8 +58,12 @@ ExdexOS/
 │       │       ├── settings_dialog.py     # 5-tab per-app Wine/Proton/Gaming/Sandbox settings
 │       │       └── preferences_dialog.py  # Global preferences dialog (language, default Wine & Proton versions)
 │       └── tests/                         # 72 pytest unit, i18n parity & offscreen Qt smoke tests
-└── scripts/                               # Developer & packaging automation scripts
-    └── build-pkg.sh                       # Builds/installs packages/<name> via makepkg
+├── scripts/                               # Developer, packaging, ISO build & VM test automation
+│   ├── build-pkg.sh                       # Builds/installs packages/<name> via makepkg
+│   ├── build-iso.sh                       # Builds packages/ into iso/local-repo/ and runs sudo mkarchiso
+│   └── test-iso.sh                        # Boots newest ExdexOS ISO in QEMU/KVM (UEFI OVMF default, --bios)
+└── tests/
+    └── test_live_iso.py                   # Automated pytest checks for packages/brave-bin, iso/, and ISO scripts
 ```
 
 ## Directory Responsibilities
@@ -58,15 +71,19 @@ ExdexOS/
 ### `docs/`
 Holds all living architecture docs, approved specs (`docs/specs/`), implementation plans (`docs/plans/`), and chronological setup/session handoff logs (`docs/setup-log.md`).
 
-### `packages/exdex-runner/`
-Complete **v1.0.0** implementation of Track A, installable directly on Arch Linux / ExdexOS via `makepkg -sic` (or `./scripts/build-pkg.sh exdex-runner --install`). Uses a flat `exdex_runner/` layout so `makepkg`'s `src/` build folder never collides with source files. Local dev virtualenv lives at `packages/exdex-runner/.venv` (git-ignored, Python 3.13 + `PySide6-Essentials` + `pefile` + `pytest`).
+### `packages/`
+- `packages/exdex-runner/` — Complete **v1.0.0** implementation of Track A, installable directly on Arch Linux / ExdexOS via `makepkg -sic` (or `./scripts/build-pkg.sh exdex-runner --install`). Uses a flat `exdex_runner/` layout so `makepkg`'s `src/` build folder never collides with source files. Local dev virtualenv lives at `packages/exdex-runner/.venv` (git-ignored, Python 3.13 + `PySide6-Essentials` + `pefile` + `pytest`).
+- `packages/brave-bin/` — Official Brave Linux `amd64` binary release (`1.101.68`) with verified SHA-256 checksum, `--ozone-platform-hint=auto` Wayland wrapper (`/usr/bin/brave`), and bilingual EN/TR `.desktop` entry.
 
-### `iso/` (Track B — Upcoming)
-Will contain the `archiso` profile for ExdexOS:
-- `profiledef.sh` — ISO metadata and permissions
-- `packages.x86_64` — Minimal KDE Plasma, `linux-zen`, `[multilib]`, Calamares, Btrfs/Snapper, English/Turkish locales, Wine/`exdex-runner`
-- `airootfs/` — Overlay filesystem (default configs, MIME associations, `binfmt_misc` rules, Calamares branding)
+### `iso/` (Track B — Milestone 1 Ready)
+Contains the `archiso` v92 profile for ExdexOS Live ISO:
+- `profiledef.sh` — ExdexOS ISO metadata, hybrid UEFI GRUB + BIOS Syslinux bootmodes, `zstd` squashfs, and explicit `file_permissions`.
+- `pacman.conf` — Clean pure-Arch repository template (`core`, `extra`, `multilib`); `scripts/build-iso.sh` appends `[exdexos-local]` only to a temporary build-time copy passed via `mkarchiso -C`.
+- `packages.x86_64` — Minimal KDE Plasma 6 (Wayland), `linux-zen`, `[multilib]`, open-source 64-bit/32-bit Mesa/Vulkan + Nouveau, Brave, `exdex-runner`, Wine/`umu-launcher`/`bubblewrap`/gaming tools, `btrfs-progs`/`snapper`, `zram-generator`.
+- `airootfs/` — Declarative overlay filesystem (OS identity via self-cleaning build-time pacman hook, live user `exdex` with SDDM auto-login, EN/TR locales & US/Turkish Q Plasma keyboard layouts, system-wide `.exe`/`.msi` & Brave MIME defaults, Flathub unit, clean pure-Arch live `/etc/pacman.conf`).
 
 ### `scripts/`
-Contains developer and packaging automation:
+Contains developer, packaging, and ISO automation:
 - `build-pkg.sh` — Builds (and optionally installs with `--install`) any Arch package under `packages/<name>/` via `makepkg`.
+- `build-iso.sh` — Builds `packages/exdex-runner` and `packages/brave-bin` into `iso/local-repo/` as a non-root user, runs `repo-add`, invokes `sudo mkarchiso`, and writes a `.sha256` checksum.
+- `test-iso.sh` — Boots the newest `iso/out/exdexos-*.iso` in QEMU/KVM with UEFI OVMF by default (or `--bios`).
