@@ -49,3 +49,31 @@ This log documents the chronological steps taken to initialize and configure the
      - Pure-Python MS-SHLLINK `.lnk` parser and KDE search menu `.desktop` sync (scanning both `users/<user>` and `users/steamuser`, uninstaller filtering, fallback `.exe` discovery, idempotent uninstall cleanup).
      - System capability / Proton / DXVK discovery, user-level `--register-mime`, prefix `$HOME` symlink hardening, dual-runner (`wine` + `umu-run`) launcher with `bwrap`/isolated `HOME` sandboxing, and ephemeral temporary prefix cleanup.
      - PySide6 Qt 6 GUI (`PromptDialog`, `ManagerWindow`, `SettingsDialog`, `PreferencesDialog`), `exdex-run`/`exdex-manager` CLIs, desktop MIME/binfmt data files, and Arch `PKGBUILD`.
+
+8. **Code Review Hardening, Merge to `main`, and Live Testing Fixes**
+   - Ran a fresh whole-branch code review and fixed all Critical & Important findings (`a7aaca5`):
+     - Fixed Arch `PKGBUILD` dependency (`python-pyside6` → `pyside6`) and clean `${srcdir}/dist` wheel builds.
+     - Hardened `bwrap` mount ordering (safe `/tmp` & `$HOME` launches) and narrowed runtime binds to `wayland-*`/`pipewire-*`/`pulse` (blocking D-Bus/`systemd/private` leaks).
+     - Fixed plain-Wine DXVK/VKD3D initialization, `win32` DLL placement, `umu` fallback handling, and clean DLL revert.
+     - Fixed `execute_install_flow` to prefer resolved `.lnk` targets over alphabetical fallback `.exe`s, enforced full XDG `.desktop` escaping (`%`, `\`, `"`, newlines), preserved host `XDG_*` caches for `umu-run`, wired `GlobalSettings` & `windows_version`, escaped HTML in `ManagerWindow`, and moved blocking installs onto a `QThread` worker.
+   - Merged `feat/exdex-runner` into `main` (fast-forward) and deleted the feature branch.
+   - **Live Notepad++ testing fixes (`6a72d67`, `e71afcd`):**
+     - Stripped Wine `.lnk` NUL (`\x00`) terminators in `lnk_parser.py` / `menu_sync.py` so generated `.desktop` files pass `desktop-file-validate` cleanly.
+     - Resolved `exdex-run` next to `sys.executable` when not on `$PATH` (so `.venv` installs appear in GNOME/KDE app menus immediately).
+     - Added Linux Desktop shortcut mirroring: Windows Desktop `.lnk` shortcuts are mirrored as executable (`0o755`) `.desktop` files into the user's localized `XDG_DESKTOP_DIR` (e.g., `~/Masaüstü`) and cleaned up on uninstall.
+     - Omitted `bwrap --die-with-parent` on detached launches (`wait=False`, `start_new_session=True`) and bound `$XAUTHORITY` read-only so app-menu launches stay alive and XWayland works cleanly on GNOME and KDE.
+   - Verified **54/54 pytest tests passing** with zero warnings.
+
+---
+
+## Session Handoff — Current State & Next Steps
+
+### What Is Ready on `main` (`e71afcd`)
+- Clean Git history with Conventional Commits (`main` branch, working tree clean).
+- `packages/exdex-runner/` v0.1 is complete, tested (`54 passed`), and installed editable in `packages/exdex-runner/.venv` (Python 3.13 + `PySide6-Essentials` + `pefile` + `pytest`).
+- Host dev machine is Arch-based (**CachyOS**) with GNOME Wayland, `wine`, `umu-run`, `gamescope`, `mangohud`, `bwrap`, `magick`, and `uv` available.
+
+### Suggested Next Steps in the New Session
+1. **Finish live verification of `exdex-runner`:** Confirm Notepad++ launches cleanly from the app menu, test an `.msi` installer (e.g., 7-Zip) with *"Create Shortcut on Desktop"* checked (verifying `/home/fiatsiz/Masaüstü/*.desktop`), test a portable `.exe` (e.g., PuTTY) in ephemeral mode, and test a small DirectX app/game under the Gaming (`umu-run`) profile.
+2. **Start Track B (`iso/`):** Design and build the minimal `archiso` profile (Minimal KDE Plasma + `linux-zen` + `[multilib]` + `exdex-runner` + Calamares Btrfs/Snapper setup) and boot-test it in QEMU/KVM.
+3. **Set up `[exdexos]` CI repo:** Add a GitHub Actions workflow to build `packages/exdex-runner/PKGBUILD` and publish the custom pacman repo to GitHub Releases/Pages.

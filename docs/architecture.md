@@ -39,11 +39,11 @@ ExdexOS is built on **Arch Linux** with three main pillars:
    - File extension (`.msi` is always an installer).
    - PE metadata, manifest (`requestedExecutionLevel`), and known installer signatures (Inno Setup, NSIS, InstallShield, WiX, Squirrel/Electron).
 3. **Action Path:**
-   - **Detected Installer:** Prompts (or runs automatically per user preference) to install into a dedicated, isolated Wine/Proton prefix.
-   - **Portable / Standalone App:** Launches immediately in an isolated prefix, with an option to pin/register it into the system search menu.
-   - **Ambiguous `.exe`:** Shows a lightweight choice dialog (*"Run Standalone"* vs. *"Install to System"*).
-4. **Menu Integration:** Watches the prefix's Windows Start Menu / Desktop `.lnk` entries (or scans post-install) and generates clean `.desktop` files under `~/.local/share/applications/` with extracted icons, pointing back to the ExdexOS launcher with that app's prefix and profile.
-5. **Customization:** Each app/game exposes a per-app settings panel for Wine/Proton runner version, DXVK/VKD3D-Proton, DLL overrides, Esync/Fsync/NTSync, environment variables, and performance presets.
+   - **Detected Installer:** Prompts (or runs automatically per user preference) to install into a new isolated prefix—or into an existing app's prefix for patches, DLC, `vcredist`, or mod tools.
+   - **Portable / Standalone App:** Unpinned *Run Standalone (Temp)* launches in an ephemeral temporary prefix (`~/.cache/exdex/tmp-prefixes/`) deleted on exit; choosing *Add to Search Menu* or *Install to System* copies it into a persistent prefix (`drive_c/ExdexApps/`) and registers it.
+   - **Ambiguous `.exe`:** Shows the Smart Prompt offering both *"Install to System"* and *"Run Standalone (Temp)"*.
+4. **Menu & Desktop Integration:** Snapshots/diffs Windows Start Menu and Desktop `.lnk` entries across both `users/<linux-user>` and `users/steamuser` (with `Program Files` `.exe` fallback), extracts icons in pure Python, generates XDG-escaped `.desktop` files under `~/.local/share/applications/` pointing to the resolved `exdex-run` binary, and mirrors Windows Desktop shortcuts onto the user's localized Linux Desktop (`XDG_DESKTOP_DIR`, e.g., `~/Desktop` or `~/Masaüstü`) as executable `.desktop` launchers.
+5. **Customization:** Each app/game exposes a 5-tab settings panel for Wine/Proton runner version, Windows version, DXVK/VKD3D-Proton, DLL overrides, Esync/Fsync/NTSync, `gamemode`/`gamescope`/`mangohud`, custom environment variables, and sandbox folder exceptions.
 
 ---
 
@@ -58,7 +58,10 @@ ExdexOS is built on **Arch Linux** with three main pillars:
 ---
 
 ## 5. Security & Constraints
-- **Prefix Isolation & Sandboxing:** Double-click `.exe` support increases exposure to Windows malware. Each app gets an isolated prefix, restricted host filesystem exposure (limiting `Z:` drive access / using `bubblewrap` where practical), and clear user prompts before system integration.
+- **Prefix Isolation & Sandboxing:**
+  - Every app gets an isolated prefix under `~/.local/share/exdex/prefixes/<app-id>/`, with Wine's default `$HOME` folder symlinks (`Desktop`, `Documents`, `Downloads`, etc.) replaced by prefix-local directories.
+  - Plain `wine` apps run inside `bubblewrap` (`bwrap`) with an isolated `HOME=<prefix>/sandbox_home`, read-only system dirs, socket-scoped runtime binds (`wayland-*`, `pipewire-*`, `pulse`, plus read-only `$XAUTHORITY` — never binding host D-Bus or `systemd/private`), and detached execution on background launches.
+  - `umu-run` (Proton) apps run inside Valve's `pressure-vessel` with isolated `HOME=<prefix>/sandbox_home` while preserving host `XDG_DATA_HOME`/`XDG_CACHE_HOME` so `umu` shares its runtime/Proton cache across prefixes.
 - **32-bit Multilib Requirement:** Arch's `[multilib]` repository must be enabled by default for 32-bit Windows compatibility.
 - **Anti-Cheat Reality:** Kernel-level Windows anti-cheat systems (e.g., Vanguard, EAC/BattlEye titles that block Linux) remain unsupported regardless of distro configuration.
 
@@ -80,7 +83,7 @@ All core architectural choices for ExdexOS v0.1 are now finalized:
 
 ---
 
-## 7. Next Phase: Parallel Workstreams
-ExdexOS can now be built in two clean, independently testable tracks:
-1. **Track A — `exdex-runner` (Python + PySide6 `.exe` Integration Prototype):** Can be developed and tested immediately on any Linux machine (installer detection, isolated Wine/Proton/`umu-launcher` prefixes, `.desktop` menu sync, Wine settings & performance profiles GUI).
-2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):** Bootable minimal ExdexOS ISO testable in QEMU/KVM, then layered with Calamares, Btrfs/Snapper defaults, and the `[exdexos]` package repo.
+## 7. Workstreams & Progress
+ExdexOS is split into two independent tracks:
+1. **Track A — `exdex-runner` (Python + PySide6 `.exe` Integration):** **v0.1 Complete & Merged on `main`** (54 passing tests; verified live with Notepad++ installer on Arch/CachyOS + GNOME/Wayland). Remaining work: additional live testing (MSI, portable `.exe`, Proton/gaming titles) and minor polish.
+2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):** **Next up.** Build a minimal bootable ExdexOS ISO testable in QEMU/KVM, then integrate `exdex-runner`, Calamares (Btrfs + Snapper snapshots), daily-driver defaults, and the `[exdexos]` GitHub Actions pacman repository.
