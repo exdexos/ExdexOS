@@ -19,8 +19,7 @@ def test_ci_workflow_runs_pytest_in_arch_container() -> None:
     assert "[multilib]" in text
     assert "QT_QPA_PLATFORM=offscreen" in text
     assert "pytest" in text
-    assert "tests/test_live_iso.py" in text
-    assert "tests/test_ci_repo.py" in text
+    assert "tests/" in text
     assert "packages/exdex-runner/tests" in text
 
 

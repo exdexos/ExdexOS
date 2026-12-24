@@ -170,7 +170,7 @@ def test_packages_list_valid_and_no_bloat() -> None:
         assert not pkg.startswith("nvidia"), f"M1 must not bundle NVIDIA drivers: {pkg}"
 
     # Verify every non-local package exists strictly in official Arch repos (core/extra/multilib)
-    local_pkgs = {"exdex-runner", "brave-bin"}
+    local_pkgs = {p.parent.name for p in (REPO_ROOT / "packages").glob("*/PKGBUILD")}
     arch_pkgs = [p for p in pkgs if p not in local_pkgs]
     res = subprocess.run(
         ["pacman", "-Slq", "core", "extra", "multilib"],
