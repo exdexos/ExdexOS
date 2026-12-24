@@ -3,6 +3,15 @@
 ## Overview
 **ExdexOS** is a lightweight, high-performance **Arch Linux–based** distribution designed for effortless daily use and seamless Windows `.exe` / `.msi` integration (double-click execution, installer detection, search menu integration, customizable Wine/Proton settings, and gaming performance profiles).
 
+## Locked Tech Stack
+- **Base:** Arch Linux (`x86_64` + `[multilib]`) built via `archiso`
+- **Desktop:** Minimal KDE Plasma (default minimal first, custom configs later)
+- **Kernel:** `linux-zen`
+- **Installer:** Calamares (with Btrfs subvolume layout)
+- **ExdexOS Tools & GUI:** Python + PySide6 (Qt 6)
+- **Updates & Rollback:** Btrfs + Snapper bootable pre-update snapshots + GUI updater
+- **Custom Repo (`[exdexos]`):** Built via GitHub Actions, hosted on GitHub Releases / Pages
+
 ## Git & Commit Rules
 - **Always use Conventional Commits** for every commit message:
   ```text

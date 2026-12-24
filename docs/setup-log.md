@@ -31,3 +31,12 @@ This log documents the chronological steps taken to initialize and configure the
 5. **Initialized Git Repository**
    - Ran `git init -b main` inside `ExdexOS/`.
    - Created the initial commit following the Conventional Commits format (`chore(repo): initialize ExdexOS project structure and documentation`).
+
+6. **Locked Core Architecture Decisions**
+   - Finalized all core technical choices in `docs/architecture.md` and `GEMINI.md`:
+     - **Desktop Environment:** Minimal KDE Plasma (default minimal initially, custom configs later)
+     - **Kernel:** `linux-zen`
+     - **Installer:** Calamares
+     - **ExdexOS Tools / GUI Stack:** Python + PySide6 (Qt 6)
+     - **Updates & Safety:** Btrfs + Snapper bootable pre-update snapshots + GUI updater
+     - **Custom Package Repo (`[exdexos]`):** GitHub Actions + GitHub Releases / Pages

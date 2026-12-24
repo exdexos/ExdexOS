@@ -64,11 +64,23 @@ ExdexOS is built on **Arch Linux** with three main pillars:
 
 ---
 
-## 6. Open Decisions (To Decide Next)
-The following choices are intentionally left open for the next planning phase:
-- [ ] **Desktop Environment:** e.g., KDE Plasma (minimal), XFCE, LXQt, or COSMIC.
-- [ ] **System Installer:** e.g., Calamares (most common for friendly Arch derivatives).
-- [ ] **Kernel Choice:** Standard `linux`, `linux-zen`, or `linux-cachyos`.
-- [ ] **ExdexOS App / GUI Tech Stack:** e.g., Rust (GTK4/Libadwaita or Slint/Tauri), Python + GTK4/Qt, or C++/Qt.
-- [ ] **Update Experience:** Graphical pacman/AUR helper + Btrfs snapshots (Snapper/Timeshift) for safe rollbacks.
-- [ ] **Custom Package Repo Hosting:** GitHub Releases / Cloudflare R2 / self-hosted Arch repo.
+## 6. Locked Architecture Decisions
+
+All core architectural choices for ExdexOS v0.1 are now finalized:
+
+| Area | Decision | Notes |
+| --- | --- | --- |
+| **Base Distribution** | Arch Linux (`x86_64` + `[multilib]`) via `archiso` | Minimal base, rolling packages, full 32-bit compatibility for Wine/Proton. |
+| **Desktop Environment** | Minimal KDE Plasma | Start with clean default minimal KDE Plasma; layer custom ExdexOS configs and branding incrementally. |
+| **Kernel** | `linux-zen` | Official Arch repository kernel tuned for desktop responsiveness and gaming latency. |
+| **System Installer** | Calamares | Friendly graphical installer configured for Btrfs subvolumes and ExdexOS defaults. |
+| **ExdexOS App & GUI Stack** | Python + PySide6 (Qt 6) | Native KDE Plasma integration, fast 2-person development, strong PE inspection ecosystem (`pefile`). |
+| **Updates & Safety** | Btrfs + Snapper bootable pre-update snapshots + GUI updater | Automatic pre-update snapshots exposed in boot menu for fast rollback; KDE Discover (Flatpak) + lightweight pacman update helper. |
+| **Custom Package Repo (`[exdexos]`)** | GitHub Actions + GitHub Releases / Pages | Automated `PKGBUILD` builds and `repo-add` publishing with zero server maintenance. |
+
+---
+
+## 7. Next Phase: Parallel Workstreams
+ExdexOS can now be built in two clean, independently testable tracks:
+1. **Track A — `exdex-runner` (Python + PySide6 `.exe` Integration Prototype):** Can be developed and tested immediately on any Linux machine (installer detection, isolated Wine/Proton/`umu-launcher` prefixes, `.desktop` menu sync, Wine settings & performance profiles GUI).
+2. **Track B — `iso/` (`archiso` Minimal KDE + `linux-zen` Image):** Bootable minimal ExdexOS ISO testable in QEMU/KVM, then layered with Calamares, Btrfs/Snapper defaults, and the `[exdexos]` package repo.
