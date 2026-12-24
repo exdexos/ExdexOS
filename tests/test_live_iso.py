@@ -91,3 +91,116 @@ def test_brave_desktop_entry_valid_and_bilingual() -> None:
     assert validator is not None, "desktop-file-validate must be available"
     res = subprocess.run([validator, str(desktop)], capture_output=True, text=True)
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def _parse_package_list(path: Path) -> list[str]:
+    pkgs: list[str] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            pkgs.append(line)
+    return pkgs
+
+
+def test_profiledef_valid_archiso_v92() -> None:
+    profiledef = ISO_DIR / "profiledef.sh"
+    assert profiledef.is_file(), f"Missing {profiledef}"
+
+    res = subprocess.run(["bash", "-n", str(profiledef)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+    text = profiledef.read_text(encoding="utf-8")
+    assert 'iso_name="exdexos"' in text
+    assert 'install_dir="exdexos"' in text
+    assert "'bios.syslinux'" in text
+    assert "'uefi.grub'" in text
+    assert 'airootfs_image_type="squashfs"' in text
+    assert '["/etc/shadow"]="0:0:400"' in text
+    assert '["/etc/sudoers.d/10-exdex-live"]="0:0:440"' in text
+    # Guard against archiso recursive chmod bug on trailing-slash /home/exdex/
+    assert '["/home/exdex/"]' not in text
+
+
+def test_iso_pacman_conf_is_pure_arch() -> None:
+    pacman_conf = ISO_DIR / "pacman.conf"
+    assert pacman_conf.is_file(), f"Missing {pacman_conf}"
+
+    text = pacman_conf.read_text(encoding="utf-8")
+    lower = text.lower()
+    assert "[core]" in text
+    assert "[extra]" in text
+    assert "[multilib]" in text
+    assert "cachyos" not in lower
+    assert "chaotic" not in lower
+    assert "file://" not in lower
+
+
+def test_packages_list_valid_and_no_bloat() -> None:
+    pkg_file = ISO_DIR / "packages.x86_64"
+    assert pkg_file.is_file(), f"Missing {pkg_file}"
+
+    pkgs = _parse_package_list(pkg_file)
+    assert len(pkgs) == len(set(pkgs)), f"Duplicate packages found in {pkg_file}"
+
+    required = {
+        "base",
+        "linux-zen",
+        "exdex-runner",
+        "brave-bin",
+        "plasma-desktop",
+        "sddm",
+        "wine",
+        "umu-launcher",
+        "bubblewrap",
+        "gamemode",
+        "gamescope",
+        "mangohud",
+        "zram-generator",
+        "btrfs-progs",
+        "snapper",
+    }
+    missing_req = required - set(pkgs)
+    assert not missing_req, f"Missing required packages: {missing_req}"
+
+    for pkg in pkgs:
+        assert pkg != "plasma-meta", "Avoid bloated plasma-meta"
+        assert not pkg.startswith("libreoffice"), f"Bloat package not allowed: {pkg}"
+        assert not pkg.startswith("nvidia"), f"M1 must not bundle NVIDIA drivers: {pkg}"
+
+    # Verify every non-local package exists strictly in official Arch repos (core/extra/multilib)
+    local_pkgs = {"exdex-runner", "brave-bin"}
+    arch_pkgs = [p for p in pkgs if p not in local_pkgs]
+    res = subprocess.run(
+        ["pacman", "-Slq", "core", "extra", "multilib"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    available = set(res.stdout.splitlines())
+    missing_arch = [p for p in arch_pkgs if p not in available]
+    assert not missing_arch, f"Packages not found in official Arch repos: {missing_arch}"
+
+
+def test_bootloaders_use_linux_zen_and_exdexos() -> None:
+    grub_cfg = ISO_DIR / "grub" / "grub.cfg"
+    loopback_cfg = ISO_DIR / "grub" / "loopback.cfg"
+    syslinux_linux = ISO_DIR / "syslinux" / "archiso_sys-linux.cfg"
+
+    for path in (grub_cfg, loopback_cfg, syslinux_linux):
+        assert path.is_file(), f"Missing bootloader config {path}"
+        text = path.read_text(encoding="utf-8")
+        assert "ExdexOS" in text, f"Missing ExdexOS branding in {path}"
+        assert "vmlinuz-linux-zen" in text, f"Missing vmlinuz-linux-zen in {path}"
+        assert "initramfs-linux-zen.img" in text, f"Missing initramfs-linux-zen.img in {path}"
+        assert "vmlinuz-linux " not in text and "vmlinuz-linux\n" not in text
+        assert "initramfs-linux.img" not in text
+
+    # Verify every INCLUDE / CONFIG target in syslinux/*.cfg exists
+    syslinux_dir = ISO_DIR / "syslinux"
+    assert (syslinux_dir / "syslinux.cfg").is_file()
+    for cfg in syslinux_dir.glob("*.cfg"):
+        for line in cfg.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 2 and parts[0].upper() in {"INCLUDE", "CONFIG"}:
+                target = syslinux_dir / parts[1]
+                assert target.is_file(), f"{cfg.name} references missing syslinux file {parts[1]}"
