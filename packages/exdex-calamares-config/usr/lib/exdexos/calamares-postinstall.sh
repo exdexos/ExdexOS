@@ -23,7 +23,9 @@ run_in_target() {
   if [[ "${SKIP_CHROOT}" == "1" ]]; then
     return 0
   fi
-  arch-chroot "${TARGET_ROOT}" "$@"
+  # Calamares's mount module already mounts /proc, /sys, /dev, /run in TARGET_ROOT;
+  # use plain chroot so we never double-mount or tear down Calamares's mounts on exit.
+  chroot "${TARGET_ROOT}" "$@"
 }
 
 # 1. ExdexOS os-release identity + persistent pacman hook
@@ -86,7 +88,7 @@ fi
 # 5. Offline Flathub remote registration
 install -Dm644 "${ASSETS_DIR}/flathub.flatpakrepo" "${TARGET_ROOT}/etc/flatpak/remotes.d/flathub.flatpakrepo"
 if [[ "${SKIP_CHROOT}" != "1" && -x "${TARGET_ROOT}/usr/bin/flatpak" ]]; then
-  run_in_target flatpak remote-add --if-not-exists flathub /etc/flatpak/remotes.d/flathub.flatpakrepo || true
+  run_in_target flatpak remote-add --if-not-exists --from flathub /etc/flatpak/remotes.d/flathub.flatpakrepo || true
 fi
 
 # 6. Guarantee both English (en_US.UTF-8) and Turkish (tr_TR.UTF-8) locales are generated

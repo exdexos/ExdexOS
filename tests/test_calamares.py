@@ -364,6 +364,9 @@ def test_partition_mount_grub_bootloader_and_services_configs() -> None:
     defaults = grubcfg["defaults"]
     assert defaults["GRUB_DISTRIBUTOR"] == "ExdexOS"
     assert defaults["GRUB_DISABLE_OS_PROBER"] is False
+    # GRUB cannot write grubenv on Btrfs ("sparse file not allowed")
+    assert defaults["GRUB_DEFAULT"] == 0
+    assert defaults["GRUB_SAVEDEFAULT"] is False
 
     bootloader = _load_yaml(MODULES_DIR / "bootloader.conf")
     assert bootloader["efiBootLoader"] == "grub"
@@ -570,6 +573,9 @@ def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pyte
 
 def test_postinstall_script_syntax_and_behavior(tmp_path: Path) -> None:
     assert POSTINSTALL_SCRIPT.is_file(), f"Missing {POSTINSTALL_SCRIPT}"
+    script_text = POSTINSTALL_SCRIPT.read_text(encoding="utf-8")
+    assert "arch-chroot" not in script_text, "Use plain chroot so Calamares mounts stay intact"
+    assert "--from flathub /etc/flatpak/remotes.d/flathub.flatpakrepo" in script_text
     res = subprocess.run(["bash", "-n", str(POSTINSTALL_SCRIPT)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
 
