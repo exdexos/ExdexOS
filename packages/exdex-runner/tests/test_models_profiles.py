@@ -1,0 +1,86 @@
+from pathlib import Path
+
+from exdex_runner.models import AppEntry, GlobalSettings, SystemCapabilities
+from exdex_runner.paths import ExdexPaths
+from exdex_runner.profiles import apply_profile
+
+
+def test_paths_respect_xdg_env(tmp_path: Path):
+    paths = ExdexPaths.from_env(
+        {
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    assert paths.settings_file == tmp_path / "cfg" / "exdex" / "settings.json"
+    assert paths.apps_file == tmp_path / "data" / "exdex" / "apps.json"
+    assert paths.prefixes_dir == tmp_path / "data" / "exdex" / "prefixes"
+    assert paths.tmp_prefixes_dir == tmp_path / "cache" / "exdex" / "tmp-prefixes"
+    assert paths.applications_dir == tmp_path / "data" / "applications"
+    paths.ensure_dirs()
+    assert paths.prefixes_dir.is_dir()
+    assert paths.icons_dir.is_dir()
+    assert paths.logs_dir.is_dir()
+    assert paths.tmp_prefixes_dir.is_dir()
+
+
+def test_app_entry_and_settings_roundtrip():
+    entry = AppEntry(
+        id="notepadpp-a1b2",
+        name="Notepad++",
+        source_path="/tmp/npp.exe",
+        prefix_path="/tmp/pfx/notepadpp-a1b2",
+        dll_overrides={"d3d11": "n,b"},
+        env_vars={"FOO": "bar"},
+    )
+    restored = AppEntry.from_dict(entry.to_dict())
+    assert restored == entry
+
+    settings = GlobalSettings(auto_install_detected=True, default_sandbox_enabled=False)
+    assert GlobalSettings.from_dict(settings.to_dict()) == settings
+
+
+def test_apply_gaming_profile_with_and_without_umu():
+    entry = AppEntry(
+        id="g-1234", name="Game", source_path="/tmp/g.exe", prefix_path="/tmp/p"
+    )
+    full_caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        gamemode="/usr/bin/gamemoderun",
+        ntsync_available=True,
+    )
+    updated = apply_profile(entry, "gaming", full_caps)
+    assert updated.profile == "gaming"
+    assert updated.runner == "umu"
+    assert updated.dxvk is True and updated.vkd3d is True
+    assert updated.gamemode is True and updated.ntsync is True
+
+    no_umu_caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run=None,
+        gamemode=None,
+        ntsync_available=False,
+    )
+    fallback = apply_profile(entry, "gaming", no_umu_caps)
+    assert fallback.runner == "wine"
+    assert fallback.gamemode is False and fallback.ntsync is False
+
+
+def test_apply_low_spec_enables_dxvk_only_when_available():
+    entry = AppEntry(
+        id="a-1234", name="App", source_path="/tmp/a.exe", prefix_path="/tmp/p"
+    )
+    with_dxvk = apply_profile(
+        entry,
+        "low_spec",
+        SystemCapabilities(wine="/usr/bin/wine", dxvk_dir="/usr/share/dxvk"),
+    )
+    without_dxvk = apply_profile(
+        entry,
+        "low_spec",
+        SystemCapabilities(wine="/usr/bin/wine", dxvk_dir=None),
+    )
+    assert with_dxvk.runner == "wine" and with_dxvk.dxvk is True and with_dxvk.vkd3d is False
+    assert without_dxvk.dxvk is False

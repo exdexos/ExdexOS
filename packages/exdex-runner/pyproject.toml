@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "exdex-runner"
+version = "0.1.0"
+description = "ExdexOS Windows .exe/.msi runner, installer detector, and Wine/Proton profile manager"
+requires-python = ">=3.11"
+dependencies = [
+    "pefile>=2024.8.26",
+    "PySide6-Essentials>=6.7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+exdex-run = "exdex_runner.cli:main_run"
+exdex-manager = "exdex_runner.cli:main_manager"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
