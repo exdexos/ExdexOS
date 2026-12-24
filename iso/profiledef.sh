@@ -27,5 +27,7 @@ file_permissions=(
   ["/home/exdex/.config/mimeapps.list"]="1000:1000:644"
   ["/home/exdex/Desktop"]="1000:1000:755"
   ["/home/exdex/Desktop/exdex-manager.desktop"]="1000:1000:755"
+  ["/home/exdex/Desktop/exdex-installer.desktop"]="1000:1000:755"
   ["/etc/skel/Desktop/exdex-manager.desktop"]="0:0:755"
+  ["/etc/skel/Desktop/exdex-installer.desktop"]="0:0:755"
 )

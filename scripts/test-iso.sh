@@ -12,6 +12,8 @@ CPUS="4"
 DISPLAY_MODE="gtk"
 DRY_RUN=false
 ISO_PATH=""
+DISK_PATH=""
+DISK_SIZE=""
 
 usage() {
   cat <<'EOF'
@@ -25,6 +27,8 @@ Options:
   --ram <MB>          VM memory in MiB (default: 4096)
   --cpus <N>          Virtual CPU count (default: 4)
   --display <mode>    QEMU display backend: gtk, sdl, spice (default: gtk)
+  --disk <path>       Attach VirtIO disk image (QCOW2/raw; auto-created if missing)
+  --disk-size <size>  Disk size when creating QCOW2 image (e.g. 20G, 30G; default: 30G)
   --dry-run           Print the qemu-system-x86_64 command without launching
   -h, --help          Show this help message
 EOF
@@ -58,6 +62,22 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       DISPLAY_MODE="$2"
+      shift 2
+      ;;
+    --disk)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --disk requires a path" >&2
+        exit 1
+      fi
+      DISK_PATH="$2"
+      shift 2
+      ;;
+    --disk-size)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --disk-size requires a size (e.g. 30G or 30)" >&2
+        exit 1
+      fi
+      DISK_SIZE="$2"
       shift 2
       ;;
     --dry-run)
@@ -148,12 +168,50 @@ case "${DISPLAY_MODE}" in
 esac
 
 OVMF_TMP_DIR=""
+DISK_TMP_DIR=""
 cleanup() {
   if [[ -n "${OVMF_TMP_DIR}" && -d "${OVMF_TMP_DIR}" ]]; then
     rm -rf "${OVMF_TMP_DIR}"
   fi
+  if [[ -n "${DISK_TMP_DIR}" && -d "${DISK_TMP_DIR}" ]]; then
+    rm -rf "${DISK_TMP_DIR}"
+  fi
 }
 trap cleanup EXIT
+
+if [[ -n "${DISK_PATH}" || -n "${DISK_SIZE}" ]]; then
+  EFFECTIVE_DISK_SIZE="${DISK_SIZE:-30G}"
+  if [[ "${EFFECTIVE_DISK_SIZE}" =~ ^[0-9]+$ ]]; then
+    EFFECTIVE_DISK_SIZE="${EFFECTIVE_DISK_SIZE}G"
+  fi
+
+  if [[ -z "${DISK_PATH}" ]]; then
+    DISK_TMP_DIR="$(mktemp -d /tmp/exdexos-disk.XXXXXX)"
+    DISK_PATH="${DISK_TMP_DIR}/exdexos-vm.qcow2"
+  fi
+
+  DISK_FORMAT="qcow2"
+  case "${DISK_PATH}" in
+    *.raw|*.img)
+      DISK_FORMAT="raw"
+      ;;
+  esac
+
+  if [[ ! -f "${DISK_PATH}" && "${DRY_RUN}" == false ]]; then
+    if ! command -v qemu-img >/dev/null 2>&1; then
+      echo "Error: qemu-img not found. Install with: sudo pacman -S --needed qemu-desktop" >&2
+      exit 1
+    fi
+    echo "==> Creating ${DISK_FORMAT} virtual disk (${EFFECTIVE_DISK_SIZE}): ${DISK_PATH}"
+    mkdir -p "$(dirname "${DISK_PATH}")"
+    qemu-img create -f "${DISK_FORMAT}" "${DISK_PATH}" "${EFFECTIVE_DISK_SIZE}" >/dev/null
+  fi
+
+  QEMU_ARGS+=(
+    -drive "if=none,id=hd0,file=${DISK_PATH},format=${DISK_FORMAT}"
+    -device "virtio-blk-pci,drive=hd0"
+  )
+fi
 
 if [[ "${BOOT_MODE}" == "uefi" ]]; then
   OVMF_CODE=""

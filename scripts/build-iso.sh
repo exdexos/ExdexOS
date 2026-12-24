@@ -101,13 +101,21 @@ if [[ "${ONLY_PKGS}" == false ]]; then
   require_tool grub-mkstandalone "sudo pacman -S --needed archiso grub"
 fi
 
+discover_local_packages() {
+  local pkgbuild
+  for pkgbuild in "${REPO_ROOT}"/packages/*/PKGBUILD; do
+    [[ -f "${pkgbuild}" ]] || continue
+    basename "$(dirname "${pkgbuild}")"
+  done | sort
+}
+
 build_local_repo() {
   mkdir -p "${LOCAL_REPO_DIR}"
   local packages_to_build=()
   if [[ ${#PKG_FILTER[@]} -gt 0 ]]; then
     packages_to_build=("${PKG_FILTER[@]}")
   else
-    packages_to_build=(exdex-runner brave-bin)
+    mapfile -t packages_to_build < <(discover_local_packages)
   fi
 
   local pkg pkg_dir
@@ -164,13 +172,18 @@ if [[ ! -f "${REPO_DB}" ]]; then
   exit 1
 fi
 DB_ENTRIES="$(tar -tzf "${REPO_DB}" | awk -F/ 'NF==2 && $2=="desc" {print $1}')"
-for req_pkg in exdex-runner brave-bin; do
+mapfile -t REQUIRED_LOCAL_PKGS < <(discover_local_packages)
+missing_pkgs=()
+for req_pkg in "${REQUIRED_LOCAL_PKGS[@]}"; do
   if ! grep -Eq "^${req_pkg}-[^-]+-[0-9]+$" <<< "${DB_ENTRIES}"; then
-    echo "Error: Local repo ${REPO_DB} is missing required package '${req_pkg}'." >&2
-    echo "Rebuild local packages with: ./scripts/build-iso.sh --only-pkgs" >&2
-    exit 1
+    missing_pkgs+=("${req_pkg}")
   fi
 done
+if [[ ${#missing_pkgs[@]} -gt 0 ]]; then
+  echo "Error: Local repo ${REPO_DB} is missing required package(s): ${missing_pkgs[*]}." >&2
+  echo "Rebuild local packages with: ./scripts/build-iso.sh --only-pkgs" >&2
+  exit 1
+fi
 
 TMP_PACMAN_CONF="$(mktemp /tmp/exdexos-pacman.XXXXXX.conf)"
 cleanup() {
