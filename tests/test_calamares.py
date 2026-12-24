@@ -147,7 +147,14 @@ def test_calamares_pkgbuild_metadata_flags_and_deps(tmp_path: Path) -> None:
     ):
         assert skipped in text, f"Expected unused module '{skipped}' in SKIP_MODULES"
 
-    srcinfo_env = {**os.environ, "BUILDDIR": str(tmp_path)}
+    srcinfo_env = {
+        **os.environ,
+        "BUILDDIR": str(tmp_path),
+        "PKGDEST": str(tmp_path),
+        "SRCDEST": str(tmp_path),
+        "SRCPKGDEST": str(tmp_path),
+        "LOGDEST": str(tmp_path),
+    }
     srcinfo_res = subprocess.run(
         ["makepkg", "--printsrcinfo"],
         cwd=CALAMARES_PKG_DIR,
@@ -186,7 +193,14 @@ def test_exdex_calamares_config_pkgbuild_self_contained_and_builds(tmp_path: Pat
     # Must be self-contained inside packages/exdex-calamares-config/ for build-repo.yml CI
     assert "../.." not in text, "exdex-calamares-config PKGBUILD must not reference ../../ outside its directory"
 
-    srcinfo_env = {**os.environ, "BUILDDIR": str(tmp_path)}
+    srcinfo_env = {
+        **os.environ,
+        "BUILDDIR": str(tmp_path),
+        "PKGDEST": str(tmp_path),
+        "SRCDEST": str(tmp_path),
+        "SRCPKGDEST": str(tmp_path),
+        "LOGDEST": str(tmp_path),
+    }
     srcinfo_res = subprocess.run(
         ["makepkg", "--printsrcinfo"],
         cwd=CONFIG_PKG_DIR,
