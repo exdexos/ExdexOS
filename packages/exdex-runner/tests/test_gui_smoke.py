@@ -144,3 +144,54 @@ def test_manager_window_renders_and_filters_apps(qapp, tmp_path: Path):
     assert win.app_list.count() == 1
     assert "wine" in win.statusBar().currentMessage().lower()
     win.close()
+
+
+def test_settings_dialog_disables_prefix_tools_for_draft_and_reads_typed_proton(qapp):
+    draft = AppEntry(id="draft", name="Draft", source_path="/tmp/a.exe", prefix_path="")
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        proton_paths=["/opt/GE-Proton9-20"],
+    )
+    dlg = SettingsDialog(draft, caps, is_existing_prefix=False)
+    assert dlg.winecfg_btn.isEnabled() is False
+    assert dlg.winetricks_btn.isEnabled() is False
+
+    # Pick discovered Proton then edit text manually -> custom text must win
+    dlg.proton_combo.setCurrentIndex(1)
+    dlg.proton_combo.setEditText("/custom/MyProton")
+    assert dlg.updated_entry().proton_path == "/custom/MyProton"
+    dlg.close()
+
+
+def test_manager_window_escapes_html_and_preserves_selection(qapp, tmp_path: Path):
+    paths = ExdexPaths.from_env(
+        {
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    reg = AppRegistry(paths)
+    reg.upsert_app(
+        AppEntry(
+            id="a-1",
+            name="App One",
+            source_path="/tmp/a.exe",
+            prefix_path=str(paths.prefixes_dir / "a-1"),
+        )
+    )
+    reg.upsert_app(
+        AppEntry(
+            id="b-2",
+            name="<img src=x>Evil",
+            source_path="/tmp/b.exe",
+            prefix_path=str(paths.prefixes_dir / "b-2"),
+        )
+    )
+    win = ManagerWindow(paths, reg, SystemCapabilities(wine="/usr/bin/wine"))
+    win.app_list.setCurrentRow(1)
+    assert "&lt;img src=x&gt;Evil" in win.title_label.text()
+    win.reload_apps()
+    assert win._selected_app().id == "b-2"
+    win.close()

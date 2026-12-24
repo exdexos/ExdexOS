@@ -8,7 +8,7 @@ url="https://github.com/exdexos/ExdexOS"
 license=('MIT')
 depends=(
   'python'
-  'python-pyside6'
+  'pyside6'
   'python-pefile'
   'wine'
   'xdg-utils'
@@ -32,12 +32,13 @@ optdepends=(
 
 build() {
   cd "${startdir}"
-  python -m build --wheel --no-isolation
+  rm -rf "${srcdir}/dist"
+  python -m build --wheel --no-isolation --outdir "${srcdir}/dist"
 }
 
 package() {
   cd "${startdir}"
-  python -m installer --destdir="${pkgdir}" dist/*.whl
+  python -m installer --destdir="${pkgdir}" "${srcdir}/dist"/*.whl
   install -Dm644 data/exdex-runner.desktop "${pkgdir}/usr/share/applications/exdex-runner.desktop"
   install -Dm644 data/exdex-manager.desktop "${pkgdir}/usr/share/applications/exdex-manager.desktop"
   install -Dm644 data/binfmt-exdex-runner.conf "${pkgdir}/usr/lib/binfmt.d/exdex-runner.conf"

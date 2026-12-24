@@ -13,6 +13,8 @@ from exdex_runner.integration import configure_wine_dxvk, harden_prefix_user_dir
 from exdex_runner.models import AppEntry, SystemCapabilities
 from exdex_runner.paths import ExdexPaths
 
+_SAFE_RUNTIME_SOCKET_PREFIXES: tuple[str, ...] = ("wayland-", "pipewire-", "pulse")
+
 
 @dataclass
 class LaunchSpec:
@@ -39,11 +41,40 @@ def _is_subpath(child: Path, parent: Path) -> bool:
         return False
 
 
+def _is_unsafe_ro_dir(directory: Path, prefix_path: Path, runtime_dir: Path | None) -> bool:
+    """Return True if ro-binding *directory* would shadow writable mounts or expose $HOME."""
+    resolved = directory.resolve()
+    home = Path.home().resolve()
+    unsafe_roots = {Path("/").resolve(), Path("/tmp").resolve(), home}
+    if runtime_dir is not None:
+        unsafe_roots.add(runtime_dir.resolve())
+    if resolved in unsafe_roots:
+        return True
+    # Must never ro-bind an ancestor of prefix_path (would shadow writable prefix)
+    if _is_subpath(prefix_path, resolved):
+        return True
+    return False
+
+
+def _bind_safe_runtime_sockets(args: list[str], runtime_dir: Path) -> None:
+    """Bind only Wayland/PipeWire/PulseAudio sockets, never host D-Bus or systemd/private."""
+    if not runtime_dir.is_dir():
+        return
+    try:
+        entries = sorted(runtime_dir.iterdir())
+    except OSError:
+        return
+    for item in entries:
+        if any(item.name.startswith(pref) for pref in _SAFE_RUNTIME_SOCKET_PREFIXES):
+            args.extend(["--bind", str(item), str(item)])
+
+
 def _build_bwrap_prefix(
     bwrap_bin: str,
     prefix_path: Path,
     target_path: Path,
     sandbox_home: Path,
+    cwd: Path,
     extra_paths: list[str],
 ) -> list[str]:
     args: list[str] = [bwrap_bin, "--die-with-parent", "--dev-bind", "/dev", "/dev", "--proc", "/proc"]
@@ -51,25 +82,59 @@ def _build_bwrap_prefix(
         if Path(sys_dir).exists():
             args.extend(["--ro-bind", sys_dir, sys_dir])
 
+    runtime_dir_str = os.environ.get("XDG_RUNTIME_DIR")
+    runtime_dir = Path(runtime_dir_str) if runtime_dir_str else None
+
+    # Bind external target directory (or single file if in /tmp, $HOME, or prefix ancestor) BEFORE writable mounts
+    target_paths_to_expose = [target_path]
+    resolved_target = target_path.resolve()
+    if resolved_target != target_path:
+        target_paths_to_expose.append(resolved_target)
+
+    bound_ro: set[Path] = set()
+    for tpath in target_paths_to_expose:
+        tdir = tpath.parent
+        if _is_subpath(tdir, prefix_path):
+            continue
+        if _is_unsafe_ro_dir(tdir, prefix_path, runtime_dir):
+            if tpath.exists() and tpath not in bound_ro:
+                args.extend(["--ro-bind", str(tpath), str(tpath)])
+                bound_ro.add(tpath)
+        elif tdir.exists() and tdir not in bound_ro:
+            args.extend(["--ro-bind", str(tdir), str(tdir)])
+            bound_ro.add(tdir)
+
+    # Also expose external working directory RO if distinct and safe
+    if (
+        cwd.exists()
+        and not _is_subpath(cwd, prefix_path)
+        and cwd not in bound_ro
+        and not _is_unsafe_ro_dir(cwd, prefix_path, runtime_dir)
+    ):
+        args.extend(["--ro-bind", str(cwd), str(cwd)])
+        bound_ro.add(cwd)
+
+    # Writable mounts come AFTER ro-binds so they are never shadowed
     args.extend(["--bind", "/tmp", "/tmp"])
 
-    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime_dir and Path(runtime_dir).exists():
-        args.extend(["--bind", runtime_dir, runtime_dir])
+    if runtime_dir is not None:
+        _bind_safe_runtime_sockets(args, runtime_dir)
 
     args.extend(["--bind", str(prefix_path), str(prefix_path)])
-    args.extend(["--bind", str(sandbox_home), str(sandbox_home)])
-
-    target_dir = target_path.parent
-    if not _is_subpath(target_dir, prefix_path) and target_dir.exists():
-        args.extend(["--ro-bind", str(target_dir), str(target_dir)])
+    if not _is_subpath(sandbox_home, prefix_path):
+        args.extend(["--bind", str(sandbox_home), str(sandbox_home)])
 
     for extra in extra_paths:
         extra_path = Path(extra).expanduser()
         if extra_path.exists():
             args.extend(["--bind", str(extra_path), str(extra_path)])
 
-    args.extend(["--setenv", "HOME", str(sandbox_home)])
+    # If target file sits directly inside /tmp, re-apply single-file ro-bind after --bind /tmp
+    for tpath in target_paths_to_expose:
+        if tpath.parent.resolve() == Path("/tmp").resolve() and tpath.exists():
+            args.extend(["--ro-bind", str(tpath), str(tpath)])
+
+    args.extend(["--setenv", "HOME", str(sandbox_home), "--"])
     return args
 
 
@@ -83,6 +148,7 @@ def build_launch_spec(
     """Build exact argv and environment for launching *target_path* using *entry*."""
     prefix_path = Path(entry.prefix_path)
     sandbox_home = prefix_path / "sandbox_home"
+    cwd = Path(entry.working_dir) if entry.working_dir else target_path.parent
     warnings: list[str] = []
     needs_proton_download = False
 
@@ -93,6 +159,7 @@ def build_launch_spec(
         effective_runner = "wine"
 
     env = dict(os.environ)
+    host_home = Path(env.get("HOME") or Path.home())
     env["WINEPREFIX"] = str(prefix_path)
     env["WINEARCH"] = "win64" if effective_runner == "umu" else entry.wine_arch
 
@@ -127,6 +194,9 @@ def build_launch_spec(
         else:
             env.pop("PROTON_NO_D3D12", None)
         if entry.sandbox_enabled:
+            # Preserve host XDG_DATA_HOME / XDG_CACHE_HOME so umu-run shares its runtime/Proton cache
+            env.setdefault("XDG_DATA_HOME", str(host_home / ".local" / "share"))
+            env.setdefault("XDG_CACHE_HOME", str(host_home / ".cache"))
             env["HOME"] = str(sandbox_home)
 
         if is_msi:
@@ -156,12 +226,16 @@ def build_launch_spec(
                         prefix_path=prefix_path,
                         target_path=target_path,
                         sandbox_home=sandbox_home,
+                        cwd=cwd,
                         extra_paths=entry.sandbox_extra_paths,
                     )
                     + core_cmd
                 )
             else:
-                warnings.append("bubblewrap (bwrap) not found; running without mount sandbox.")
+                env["HOME"] = str(sandbox_home)
+                warnings.append(
+                    "bubblewrap (bwrap) not found; running with isolated HOME only (no mount sandbox)."
+                )
 
     # Apply custom user env vars last so user explicitly wins
     for key, value in entry.env_vars.items():
@@ -186,7 +260,6 @@ def build_launch_spec(
         else:
             warnings.append("Gamescope enabled but gamescope binary not found; skipped.")
 
-    cwd = Path(entry.working_dir) if entry.working_dir else target_path.parent
     return LaunchSpec(
         argv=argv,
         env=env,
@@ -202,6 +275,42 @@ def _prepare_prefix_dirs(prefix_path: Path, sandbox_enabled: bool) -> None:
     if sandbox_enabled:
         (prefix_path / "sandbox_home").mkdir(parents=True, exist_ok=True)
         harden_prefix_user_dirs(prefix_path)
+
+
+def _ensure_wine_prefix_initialized(
+    prefix_path: Path,
+    entry: AppEntry,
+    capabilities: SystemCapabilities,
+) -> None:
+    """Initialize a fresh plain-Wine prefix and apply requested Windows version."""
+    sys32 = prefix_path / "drive_c" / "windows" / "system32"
+    base_env = dict(os.environ)
+    base_env["WINEPREFIX"] = str(prefix_path)
+    base_env["WINEARCH"] = entry.wine_arch
+    base_env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
+    if entry.sandbox_enabled:
+        base_env["HOME"] = str(prefix_path / "sandbox_home")
+
+    if not sys32.is_dir():
+        wineboot = shutil.which("wineboot")
+        if wineboot:
+            subprocess.run([wineboot, "-u"], env=base_env, check=False, capture_output=True)
+            if entry.sandbox_enabled:
+                harden_prefix_user_dirs(prefix_path)
+
+    # Apply Windows version if changed since last tracked value
+    ver_marker = prefix_path / ".exdex-winver"
+    recorded = ver_marker.read_text(encoding="utf-8").strip() if ver_marker.exists() else ""
+    if entry.windows_version and recorded != entry.windows_version and sys32.is_dir():
+        winecfg = shutil.which("winecfg")
+        if winecfg:
+            subprocess.run(
+                [winecfg, "-v", entry.windows_version],
+                env=base_env,
+                check=False,
+                capture_output=True,
+            )
+            ver_marker.write_text(entry.windows_version + "\n", encoding="utf-8")
 
 
 def _wait_for_wineserver(prefix_path: Path, env: dict[str, str]) -> None:
@@ -223,9 +332,19 @@ def launch_app(
     prefix_path = Path(entry.prefix_path)
     _prepare_prefix_dirs(prefix_path, entry.sandbox_enabled)
 
+    # Resolve effective runner first so umu->wine fallback gets Wine DXVK/prefix init too
+    effective_runner = "wine" if (entry.runner == "umu" and not capabilities.umu_run) else entry.runner
     dxvk_overrides: dict[str, str] = {}
-    if entry.runner == "wine" and (entry.dxvk or entry.vkd3d):
-        dxvk_overrides = configure_wine_dxvk(prefix_path, entry.dxvk, entry.vkd3d, capabilities)
+    if effective_runner == "wine":
+        if entry.dxvk or entry.vkd3d or entry.windows_version:
+            _ensure_wine_prefix_initialized(prefix_path, entry, capabilities)
+        dxvk_overrides = configure_wine_dxvk(
+            prefix_path,
+            entry.dxvk,
+            entry.vkd3d,
+            capabilities,
+            wine_arch=entry.wine_arch,
+        )
 
     spec = build_launch_spec(
         entry=entry,
@@ -237,6 +356,11 @@ def launch_app(
 
     log_path = paths.logs_dir / f"{entry.id}.log"
     log_handle = log_path.open("w", encoding="utf-8", errors="replace")
+    if spec.warnings:
+        for warning in spec.warnings:
+            log_handle.write(f"[ExdexOS warning] {warning}\n")
+        log_handle.flush()
+
     try:
         proc = subprocess.Popen(
             spec.argv,
@@ -297,12 +421,24 @@ def run_prefix_tool(
     tool: str,
     capabilities: SystemCapabilities,
 ) -> subprocess.Popen:
-    """Launch ``winecfg`` or ``winetricks`` targeting *entry*'s prefix."""
+    """Launch ``winecfg`` or ``winetricks`` safely targeting *entry*'s prefix."""
+    if not entry.prefix_path or not entry.prefix_path.strip():
+        raise ValueError("Cannot run prefix tool without an initialized prefix_path.")
+
     env = dict(os.environ)
     env["WINEPREFIX"] = entry.prefix_path
-    env["WINEARCH"] = entry.wine_arch
+    env["WINEARCH"] = "win64" if entry.runner == "umu" else entry.wine_arch
+    env["WINEDLLOVERRIDES"] = _format_dll_overrides(entry.dll_overrides)
+
     if tool == "winecfg":
-        cmd = [shutil.which("winecfg") or "winecfg"]
+        if entry.runner == "umu" and capabilities.umu_run:
+            if entry.proton_path:
+                env["PROTONPATH"] = entry.proton_path
+            elif capabilities.proton_paths:
+                env["PROTONPATH"] = capabilities.proton_paths[0]
+            cmd = [capabilities.umu_run, "winecfg"]
+        else:
+            cmd = [shutil.which("winecfg") or "winecfg"]
     elif tool == "winetricks":
         cmd = [capabilities.winetricks or shutil.which("winetricks") or "winetricks"]
     else:

@@ -103,3 +103,46 @@ def test_register_user_mime_writes_desktop_files(tmp_path: Path):
     content = runner_desktop.read_text(encoding="utf-8")
     for mime in WINDOWS_MIME_TYPES:
         assert mime in content
+
+
+def test_configure_wine_dxvk_win32_uses_x32_and_revert_removes_dlls(tmp_path: Path):
+    dxvk_dir = tmp_path / "dxvk"
+    (dxvk_dir / "x64").mkdir(parents=True)
+    (dxvk_dir / "x32").mkdir(parents=True)
+    (dxvk_dir / "x64" / "d3d11.dll").write_bytes(b"DXVK64")
+    (dxvk_dir / "x32" / "d3d11.dll").write_bytes(b"DXVK32")
+
+    prefix = tmp_path / "pfx32"
+    sys32 = prefix / "drive_c" / "windows" / "system32"
+    sys32.mkdir(parents=True)
+
+    caps = SystemCapabilities(wine="/usr/bin/wine", dxvk_dir=str(dxvk_dir))
+    overrides = configure_wine_dxvk(
+        prefix, enable_dxvk=True, enable_vkd3d=False, capabilities=caps, wine_arch="win32"
+    )
+    assert overrides["d3d11"] == "n,b"
+    assert (sys32 / "d3d11.dll").read_bytes() == b"DXVK32"
+
+    # Disabling DXVK removes previously installed DLLs and returns empty overrides
+    reverted = configure_wine_dxvk(
+        prefix, enable_dxvk=False, enable_vkd3d=False, capabilities=caps, wine_arch="win32"
+    )
+    assert reverted == {}
+    assert not (sys32 / "d3d11.dll").exists()
+
+
+def test_register_user_mime_quotes_binary_with_spaces(monkeypatch, tmp_path: Path):
+    paths = ExdexPaths.from_env(
+        {
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    monkeypatch.setattr(
+        "exdex_runner.integration.shutil.which",
+        lambda name: f"/opt/My Exdex/{name}" if name in ("exdex-run", "exdex-manager") else None,
+    )
+    register_user_mime(paths, run_xdg_mime=False)
+    runner_text = (paths.applications_dir / "exdex-runner.desktop").read_text(encoding="utf-8")
+    assert 'Exec="/opt/My Exdex/exdex-run" %f' in runner_text

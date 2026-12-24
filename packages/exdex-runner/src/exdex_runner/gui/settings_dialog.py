@@ -109,8 +109,14 @@ class SettingsDialog(QDialog):
         self.runner_combo.addItem("Wine (Lightweight)", "wine")
         self.runner_combo.addItem("Proton via umu-run (Gaming)", "umu")
         if not self._caps.umu_run:
+            model = self.runner_combo.model()
+            if hasattr(model, "item"):
+                umu_item = model.item(1)
+                if umu_item is not None:
+                    umu_item.setEnabled(False)
             self.runner_combo.setToolTip("umu-run is not installed; Wine will be used.")
         self.runner_combo.currentIndexChanged.connect(self._sync_runner_dependent_controls)
+        self.runner_combo.currentIndexChanged.connect(self._mark_custom_profile)
 
         self.wine_bin_edit = QLineEdit(tab)
         self.wine_bin_edit.setPlaceholderText(self._caps.wine or "System wine")
@@ -140,6 +146,8 @@ class SettingsDialog(QDialog):
         self.esync_check = QCheckBox("Enable Esync", tab)
         self.fsync_check = QCheckBox("Enable Fsync", tab)
         self.ntsync_check = QCheckBox("Enable NTSync", tab)
+        for chk in (self.dxvk_check, self.vkd3d_check, self.esync_check, self.fsync_check, self.ntsync_check):
+            chk.toggled.connect(self._mark_custom_profile)
         if not self._caps.ntsync_available:
             self.ntsync_check.setEnabled(False)
             self.ntsync_check.setToolTip("/dev/ntsync is not available on this kernel.")
@@ -157,12 +165,18 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.fsync_check)
         layout.addWidget(self.ntsync_check)
 
+        has_prefix = self._is_existing_prefix and bool(self._entry.prefix_path.strip())
         tools_row = QHBoxLayout()
         self.winecfg_btn = QPushButton("Open winecfg", tab)
+        self.winecfg_btn.setEnabled(has_prefix)
+        if not has_prefix:
+            self.winecfg_btn.setToolTip("Create or install the prefix first before running winecfg.")
         self.winecfg_btn.clicked.connect(lambda: self._run_tool("winecfg"))
         self.winetricks_btn = QPushButton("Open winetricks", tab)
-        self.winetricks_btn.setEnabled(bool(self._caps.winetricks))
-        if not self._caps.winetricks:
+        self.winetricks_btn.setEnabled(has_prefix and bool(self._caps.winetricks))
+        if not has_prefix:
+            self.winetricks_btn.setToolTip("Create or install the prefix first before running winetricks.")
+        elif not self._caps.winetricks:
             self.winetricks_btn.setToolTip("Install winetricks to enable this button.")
         self.winetricks_btn.clicked.connect(lambda: self._run_tool("winetricks"))
         tools_row.addWidget(self.winecfg_btn)
@@ -195,6 +209,8 @@ class SettingsDialog(QDialog):
         if not self._caps.mangohud:
             self.mangohud_check.setEnabled(False)
             self.mangohud_check.setToolTip("Install mangohud to enable MangoHud.")
+        for chk in (self.gamemode_check, self.gamescope_check, self.mangohud_check):
+            chk.toggled.connect(self._mark_custom_profile)
 
         form.addRow(self.gamemode_check)
         form.addRow(self.gamescope_check)
@@ -272,71 +288,84 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(tab, "Isolation & Sandbox")
 
     def _populate_from_entry(self, entry: AppEntry) -> None:
-        self.name_edit.setText(entry.name)
-        self.exe_edit.setText(entry.source_path)
-        self.working_dir_edit.setText(entry.working_dir or "")
-        self.extra_args_edit.setText(shlex.join(entry.extra_args) if entry.extra_args else "")
+        self._populating = True
+        try:
+            self.name_edit.setText(entry.name)
+            self.exe_edit.setText(entry.source_path)
+            self.working_dir_edit.setText(entry.working_dir or "")
+            self.extra_args_edit.setText(shlex.join(entry.extra_args) if entry.extra_args else "")
 
-        idx = self.profile_combo.findData(entry.profile)
-        if idx >= 0:
+            idx = self.profile_combo.findData(entry.profile)
+            if idx >= 0:
+                self.profile_combo.blockSignals(True)
+                self.profile_combo.setCurrentIndex(idx)
+                self.profile_combo.blockSignals(False)
+
+            r_idx = self.runner_combo.findData(entry.runner)
+            if r_idx >= 0:
+                self.runner_combo.setCurrentIndex(r_idx)
+
+            self.wine_bin_edit.setText(entry.wine_binary or "")
+            if entry.proton_path:
+                p_idx = self.proton_combo.findData(entry.proton_path)
+                if p_idx >= 0:
+                    self.proton_combo.setCurrentIndex(p_idx)
+                else:
+                    self.proton_combo.setCurrentText(entry.proton_path)
+            else:
+                self.proton_combo.setCurrentIndex(0)
+
+            v_idx = self.winver_combo.findData(entry.windows_version)
+            if v_idx >= 0:
+                self.winver_combo.setCurrentIndex(v_idx)
+
+            a_idx = self.arch_combo.findData(entry.wine_arch)
+            if a_idx >= 0:
+                self.arch_combo.setCurrentIndex(a_idx)
+
+            self.vdesktop_edit.setText(entry.virtual_desktop or "")
+            self.dxvk_check.setChecked(entry.dxvk)
+            self.vkd3d_check.setChecked(entry.vkd3d)
+            self.esync_check.setChecked(entry.esync)
+            self.fsync_check.setChecked(entry.fsync)
+            self.ntsync_check.setChecked(entry.ntsync and self._caps.ntsync_available)
+
+            self.gamemode_check.setChecked(entry.gamemode and bool(self._caps.gamemode))
+            self.gamescope_check.setChecked(entry.gamescope and bool(self._caps.gamescope))
+            self.gamescope_args_edit.setText(shlex.join(entry.gamescope_args))
+            self.mangohud_check.setChecked(entry.mangohud and bool(self._caps.mangohud))
+
+            self.dll_table.setRowCount(0)
+            for dll, mode in entry.dll_overrides.items():
+                row = self.dll_table.rowCount()
+                self.dll_table.insertRow(row)
+                self.dll_table.setItem(row, 0, QTableWidgetItem(dll))
+                self.dll_table.setItem(row, 1, QTableWidgetItem(mode))
+
+            self.env_table.setRowCount(0)
+            for key, val in entry.env_vars.items():
+                row = self.env_table.rowCount()
+                self.env_table.insertRow(row)
+                self.env_table.setItem(row, 0, QTableWidgetItem(key))
+                self.env_table.setItem(row, 1, QTableWidgetItem(val))
+
+            self.sandbox_check.setChecked(entry.sandbox_enabled)
+            self.extra_paths_list.clear()
+            for p in entry.sandbox_extra_paths:
+                self.extra_paths_list.addItem(p)
+
+            self._sync_runner_dependent_controls()
+        finally:
+            self._populating = False
+
+    def _mark_custom_profile(self) -> None:
+        if getattr(self, "_populating", False):
+            return
+        idx = self.profile_combo.findData("custom")
+        if idx >= 0 and self.profile_combo.currentData() != "custom":
             self.profile_combo.blockSignals(True)
             self.profile_combo.setCurrentIndex(idx)
             self.profile_combo.blockSignals(False)
-
-        r_idx = self.runner_combo.findData(entry.runner)
-        if r_idx >= 0:
-            self.runner_combo.setCurrentIndex(r_idx)
-
-        self.wine_bin_edit.setText(entry.wine_binary or "")
-        if entry.proton_path:
-            p_idx = self.proton_combo.findData(entry.proton_path)
-            if p_idx >= 0:
-                self.proton_combo.setCurrentIndex(p_idx)
-            else:
-                self.proton_combo.setCurrentText(entry.proton_path)
-        else:
-            self.proton_combo.setCurrentIndex(0)
-
-        v_idx = self.winver_combo.findData(entry.windows_version)
-        if v_idx >= 0:
-            self.winver_combo.setCurrentIndex(v_idx)
-
-        a_idx = self.arch_combo.findData(entry.wine_arch)
-        if a_idx >= 0:
-            self.arch_combo.setCurrentIndex(a_idx)
-
-        self.vdesktop_edit.setText(entry.virtual_desktop or "")
-        self.dxvk_check.setChecked(entry.dxvk)
-        self.vkd3d_check.setChecked(entry.vkd3d)
-        self.esync_check.setChecked(entry.esync)
-        self.fsync_check.setChecked(entry.fsync)
-        self.ntsync_check.setChecked(entry.ntsync and self._caps.ntsync_available)
-
-        self.gamemode_check.setChecked(entry.gamemode and bool(self._caps.gamemode))
-        self.gamescope_check.setChecked(entry.gamescope and bool(self._caps.gamescope))
-        self.gamescope_args_edit.setText(shlex.join(entry.gamescope_args))
-        self.mangohud_check.setChecked(entry.mangohud and bool(self._caps.mangohud))
-
-        self.dll_table.setRowCount(0)
-        for dll, mode in entry.dll_overrides.items():
-            row = self.dll_table.rowCount()
-            self.dll_table.insertRow(row)
-            self.dll_table.setItem(row, 0, QTableWidgetItem(dll))
-            self.dll_table.setItem(row, 1, QTableWidgetItem(mode))
-
-        self.env_table.setRowCount(0)
-        for key, val in entry.env_vars.items():
-            row = self.env_table.rowCount()
-            self.env_table.insertRow(row)
-            self.env_table.setItem(row, 0, QTableWidgetItem(key))
-            self.env_table.setItem(row, 1, QTableWidgetItem(val))
-
-        self.sandbox_check.setChecked(entry.sandbox_enabled)
-        self.extra_paths_list.clear()
-        for p in entry.sandbox_extra_paths:
-            self.extra_paths_list.addItem(p)
-
-        self._sync_runner_dependent_controls()
 
     def _sync_runner_dependent_controls(self) -> None:
         runner = self.runner_combo.currentData()
@@ -427,8 +456,10 @@ class SettingsDialog(QDialog):
         except ValueError:
             gs_args = self.gamescope_args_edit.text().split()
 
-        proton_data = self.proton_combo.currentData()
         proton_text = self.proton_combo.currentText().strip()
+        cur_idx = self.proton_combo.currentIndex()
+        matches_item = cur_idx >= 0 and proton_text == self.proton_combo.itemText(cur_idx).strip()
+        proton_data = self.proton_combo.currentData() if matches_item else None
         if proton_data:
             proton_path: str | None = str(proton_data)
         elif proton_text and proton_text != "Auto-detect / GE-Proton":

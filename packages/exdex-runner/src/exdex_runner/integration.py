@@ -102,7 +102,12 @@ def harden_prefix_user_dirs(prefix_path: Path) -> None:
                 target.mkdir(parents=True, exist_ok=True)
 
 
-def _install_dll_set(src_root: Path, prefix_path: Path, dlls: tuple[str, ...]) -> dict[str, str]:
+def _install_dll_set(
+    src_root: Path,
+    prefix_path: Path,
+    dlls: tuple[str, ...],
+    wine_arch: str = "win64",
+) -> dict[str, str]:
     sys32 = prefix_path / "drive_c" / "windows" / "system32"
     syswow64 = prefix_path / "drive_c" / "windows" / "syswow64"
     x64_dir = src_root / "x64"
@@ -112,21 +117,44 @@ def _install_dll_set(src_root: Path, prefix_path: Path, dlls: tuple[str, ...]) -
     for dll in dlls:
         stem = Path(dll).stem
         installed_any = False
-        if x64_dir.is_dir() and (x64_dir / dll).is_file() and sys32.is_dir():
-            dest = sys32 / dll
-            if dest.exists() or dest.is_symlink():
-                dest.unlink()
-            shutil.copy2(x64_dir / dll, dest)
-            installed_any = True
-        if x32_dir.is_dir() and (x32_dir / dll).is_file() and syswow64.is_dir():
-            dest = syswow64 / dll
-            if dest.exists() or dest.is_symlink():
-                dest.unlink()
-            shutil.copy2(x32_dir / dll, dest)
-            installed_any = True
+        if wine_arch == "win32":
+            # In a 32-bit prefix, system32 holds 32-bit DLLs
+            if x32_dir.is_dir() and (x32_dir / dll).is_file() and sys32.is_dir():
+                dest = sys32 / dll
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                shutil.copy2(x32_dir / dll, dest)
+                installed_any = True
+        else:
+            if x64_dir.is_dir() and (x64_dir / dll).is_file() and sys32.is_dir():
+                dest = sys32 / dll
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                shutil.copy2(x64_dir / dll, dest)
+                installed_any = True
+            if x32_dir.is_dir() and (x32_dir / dll).is_file() and syswow64.is_dir():
+                dest = syswow64 / dll
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                shutil.copy2(x32_dir / dll, dest)
+                installed_any = True
         if installed_any:
             overrides[stem] = "n,b"
     return overrides
+
+
+def _remove_dll_set(prefix_path: Path, dlls: tuple[str, ...]) -> bool:
+    removed = False
+    for sub in ("system32", "syswow64"):
+        folder = prefix_path / "drive_c" / "windows" / sub
+        if not folder.is_dir():
+            continue
+        for dll in dlls:
+            target = folder / dll
+            if target.exists() or target.is_symlink():
+                target.unlink()
+                removed = True
+    return removed
 
 
 def configure_wine_dxvk(
@@ -134,14 +162,63 @@ def configure_wine_dxvk(
     enable_dxvk: bool,
     enable_vkd3d: bool,
     capabilities: SystemCapabilities,
+    wine_arch: str = "win64",
 ) -> dict[str, str]:
-    """Install system DXVK/VKD3D DLLs into a plain Wine prefix and return DLL overrides."""
+    """Install or revert system DXVK/VKD3D DLLs in a plain Wine prefix."""
     overrides: dict[str, str] = {}
+    dxvk_marker = prefix_path / ".exdex-dxvk"
+    vkd3d_marker = prefix_path / ".exdex-vkd3d"
+    needs_wineboot_restore = False
+
     if enable_dxvk and capabilities.dxvk_dir:
-        overrides.update(_install_dll_set(Path(capabilities.dxvk_dir), prefix_path, _DXVK_DLLS))
+        installed = _install_dll_set(
+            Path(capabilities.dxvk_dir), prefix_path, _DXVK_DLLS, wine_arch=wine_arch
+        )
+        overrides.update(installed)
+        if installed:
+            dxvk_marker.write_text("installed\n", encoding="utf-8")
+    elif not enable_dxvk and dxvk_marker.exists():
+        if _remove_dll_set(prefix_path, _DXVK_DLLS):
+            needs_wineboot_restore = True
+        dxvk_marker.unlink(missing_ok=True)
+
     if enable_vkd3d and capabilities.vkd3d_dir:
-        overrides.update(_install_dll_set(Path(capabilities.vkd3d_dir), prefix_path, _VKD3D_DLLS))
+        installed = _install_dll_set(
+            Path(capabilities.vkd3d_dir), prefix_path, _VKD3D_DLLS, wine_arch=wine_arch
+        )
+        overrides.update(installed)
+        if installed:
+            vkd3d_marker.write_text("installed\n", encoding="utf-8")
+    elif not enable_vkd3d and vkd3d_marker.exists():
+        if _remove_dll_set(prefix_path, _VKD3D_DLLS):
+            needs_wineboot_restore = True
+        vkd3d_marker.unlink(missing_ok=True)
+
+    if needs_wineboot_restore:
+        wineboot = shutil.which("wineboot")
+        if wineboot and prefix_path.is_dir():
+            env = {
+                "WINEPREFIX": str(prefix_path),
+                "WINEARCH": wine_arch,
+                "WINEDLLOVERRIDES": "winemenubuilder.exe=d",
+            }
+            subprocess.run([wineboot, "-u"], env=env, check=False, capture_output=True)
+
     return overrides
+
+
+def _quote_desktop_bin(binary: str) -> str:
+    if any(ch in binary for ch in ' \t\n"\'\\><~|&;$*?#()`%'):
+        escaped = (
+            binary.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+            .replace("%", "%%")
+        )
+        escaped = escaped.replace("\\", "\\\\")
+        return f'"{escaped}"'
+    return binary
 
 
 def _runner_desktop_content(exec_bin: str = "exdex-run") -> str:
@@ -151,7 +228,7 @@ def _runner_desktop_content(exec_bin: str = "exdex-run") -> str:
         "Type=Application\n"
         "Name=ExdexOS Windows Runner\n"
         "Comment=Run or install Windows .exe and .msi files seamlessly\n"
-        f"Exec={exec_bin} %f\n"
+        f"Exec={_quote_desktop_bin(exec_bin)} %f\n"
         "Icon=application-x-ms-dos-executable\n"
         f"MimeType={mime_str}\n"
         "NoDisplay=true\n"
@@ -166,7 +243,7 @@ def _manager_desktop_content(exec_bin: str = "exdex-manager") -> str:
         "Type=Application\n"
         "Name=ExdexOS App Manager\n"
         "Comment=Manage Windows apps, games, Wine settings, and performance profiles\n"
-        f"Exec={exec_bin}\n"
+        f"Exec={_quote_desktop_bin(exec_bin)}\n"
         "Icon=applications-games\n"
         "Terminal=false\n"
         "Categories=System;Utility;Game;\n"

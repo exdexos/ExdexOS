@@ -84,3 +84,19 @@ def test_apply_low_spec_enables_dxvk_only_when_available():
     )
     assert with_dxvk.runner == "wine" and with_dxvk.dxvk is True and with_dxvk.vkd3d is False
     assert without_dxvk.dxvk is False
+
+
+def test_apply_profile_respects_global_settings_defaults():
+    entry = AppEntry(id="g-5", name="Game", source_path="/tmp/g.exe", prefix_path="/tmp/p")
+    caps = SystemCapabilities(wine="/usr/bin/wine", umu_run="/usr/bin/umu-run")
+    settings = GlobalSettings(
+        default_desktop_runner="umu",
+        default_game_runner="wine",
+        default_proton_path="/opt/CustomProton",
+    )
+    desk = apply_profile(entry, "desktop", caps, settings=settings)
+    assert desk.runner == "umu"
+    assert desk.proton_path == "/opt/CustomProton"
+
+    game = apply_profile(entry, "gaming", caps, settings=settings)
+    assert game.runner == "wine"

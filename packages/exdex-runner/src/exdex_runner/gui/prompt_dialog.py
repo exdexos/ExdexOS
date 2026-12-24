@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -86,8 +87,10 @@ class PromptDialog(QDialog):
 
         title_col = QVBoxLayout()
         badge_text = self._classification_summary(inspection)
-        self.badge_label = QLabel(f"<b>{badge_text}</b>", self)
+        self.badge_label = QLabel(f"<b>{html.escape(badge_text)}</b>", self)
+        self.badge_label.setTextFormat(Qt.TextFormat.RichText)
         path_label = QLabel(str(file_path), self)
+        path_label.setTextFormat(Qt.TextFormat.PlainText)
         path_label.setWordWrap(True)
         title_col.addWidget(self.badge_label)
         title_col.addWidget(path_label)
@@ -109,6 +112,7 @@ class PromptDialog(QDialog):
         self.profile_combo.addItem("Desktop (Wine — Fast & Lightweight)", "desktop")
         self.profile_combo.addItem("Gaming (Proton / umu-run — DXVK/VKD3D)", "gaming")
         self.profile_combo.addItem("Low-Spec (Wine — Lightweight)", "low_spec")
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
         form.addRow("Performance Profile:", self.profile_combo)
 
         root.addLayout(form)
@@ -165,6 +169,10 @@ class PromptDialog(QDialog):
             return f"Windows Application ({inspection.architecture})"
         return f"Windows Executable ({inspection.architecture})"
 
+    def _on_profile_changed(self) -> None:
+        # Clear stale custom overrides if user explicitly switches profile after Configure...
+        self._custom_entry = None
+
     def _open_advanced(self) -> None:
         draft = self._custom_entry or apply_profile(
             AppEntry(
@@ -176,6 +184,7 @@ class PromptDialog(QDialog):
             ),
             self.profile_combo.currentData() or "desktop",
             self._caps,
+            settings=self._settings,
         )
         dlg = SettingsDialog(draft, self._caps, is_existing_prefix=False, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:

@@ -189,3 +189,81 @@ def test_launch_ephemeral_always_cleans_up_temp_prefix_on_failure(monkeypatch, t
     except OSError:
         pass
     assert list(paths.tmp_prefixes_dir.iterdir()) == []
+
+
+def test_bwrap_safe_mount_ordering_for_tmp_home_and_sockets(monkeypatch, tmp_path: Path):
+    # Simulate XDG_RUNTIME_DIR with wayland + pipewire + dangerous bus/systemd sockets
+    rt_dir = tmp_path / "run_user"
+    rt_dir.mkdir()
+    (rt_dir / "wayland-0").write_text("")
+    (rt_dir / "pipewire-0").write_text("")
+    (rt_dir / "bus").write_text("")
+    (rt_dir / "systemd").mkdir()
+    (rt_dir / "systemd" / "private").write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(rt_dir))
+
+    # Case 1: exe directly in /tmp -> /tmp must stay writable, only exe file ro-bound, -- before cmd
+    tmp_exe = Path("/tmp/exdex-test-setup.exe")
+    tmp_exe.write_bytes(b"MZ")
+    try:
+        prefix = tmp_path / "pfx"
+        entry = AppEntry(
+            id="t1", name="T1", source_path=str(tmp_exe), prefix_path=str(prefix), runner="wine", sandbox_enabled=True
+        )
+        caps = SystemCapabilities(wine="/usr/bin/wine", bwrap="/usr/bin/bwrap")
+        spec = build_launch_spec(entry, tmp_exe, caps)
+        argv = spec.argv
+        # Must NOT wholesale bind XDG_RUNTIME_DIR (leaks bus/systemd)
+        bind_pairs = [(argv[i + 1], argv[i + 2]) for i, tok in enumerate(argv) if tok == "--bind"]
+        ro_pairs = [(argv[i + 1], argv[i + 2]) for i, tok in enumerate(argv) if tok == "--ro-bind"]
+        assert (str(rt_dir), str(rt_dir)) not in bind_pairs
+        assert (str(rt_dir / "wayland-0"), str(rt_dir / "wayland-0")) in bind_pairs
+        assert (str(rt_dir / "bus"), str(rt_dir / "bus")) not in bind_pairs
+        # /tmp must NOT be ro-bound as a directory; target file itself is ro-bound
+        assert ("/tmp", "/tmp") not in ro_pairs
+        assert ("/tmp", "/tmp") in bind_pairs
+        assert (str(tmp_exe), str(tmp_exe)) in ro_pairs
+        # -- separator before wine
+        wine_idx = argv.index("/usr/bin/wine")
+        assert argv[wine_idx - 1] == "--"
+    finally:
+        tmp_exe.unlink(missing_ok=True)
+
+
+def test_umu_preserves_host_xdg_cache_and_data_dirs_when_sandboxed(monkeypatch, tmp_path: Path):
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "real_home"))
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+    prefix = tmp_path / "pfx"
+    entry = AppEntry(
+        id="g1", name="G1", source_path=str(exe), prefix_path=str(prefix), runner="umu", sandbox_enabled=True
+    )
+    caps = SystemCapabilities(wine="/usr/bin/wine", umu_run="/usr/bin/umu-run", proton_paths=["/opt/GE"])
+    spec = build_launch_spec(entry, exe, caps)
+    assert spec.env["HOME"] == str(prefix / "sandbox_home")
+    assert spec.env["XDG_DATA_HOME"] == str(tmp_path / "real_home" / ".local" / "share")
+    assert spec.env["XDG_CACHE_HOME"] == str(tmp_path / "real_home" / ".cache")
+
+
+def test_run_prefix_tool_rejects_empty_prefix_and_sets_winemenubuilder(monkeypatch, tmp_path: Path):
+    from exdex_runner.runner import run_prefix_tool
+    import pytest
+
+    caps = SystemCapabilities(wine="/usr/bin/wine")
+    bad_entry = AppEntry(id="draft", name="Draft", source_path="/tmp/a.exe", prefix_path="")
+    with pytest.raises(ValueError):
+        run_prefix_tool(bad_entry, "winecfg", caps)
+
+    captured = {}
+
+    def fake_popen(cmd, env=None, **kw):
+        captured["cmd"] = cmd
+        captured["env"] = env
+        return MagicMock()
+
+    monkeypatch.setattr("exdex_runner.runner.subprocess.Popen", fake_popen)
+    good_entry = AppEntry(id="a", name="A", source_path="/tmp/a.exe", prefix_path=str(tmp_path / "pfx"))
+    run_prefix_tool(good_entry, "winecfg", caps)
+    assert "winemenubuilder.exe=d" in captured["env"]["WINEDLLOVERRIDES"]

@@ -50,6 +50,10 @@ class PreferencesDialog(QDialog):
         self.desktop_runner_combo = QComboBox(self)
         self.desktop_runner_combo.addItem("Wine (Recommended)", "wine")
         self.desktop_runner_combo.addItem("Proton via umu-run", "umu")
+        if not capabilities.umu_run:
+            m = self.desktop_runner_combo.model()
+            if hasattr(m, "item") and m.item(1) is not None:
+                m.item(1).setEnabled(False)
         d_idx = self.desktop_runner_combo.findData(settings.default_desktop_runner)
         if d_idx >= 0:
             self.desktop_runner_combo.setCurrentIndex(d_idx)
@@ -57,6 +61,10 @@ class PreferencesDialog(QDialog):
         self.game_runner_combo = QComboBox(self)
         self.game_runner_combo.addItem("Proton via umu-run (Recommended)", "umu")
         self.game_runner_combo.addItem("Wine", "wine")
+        if not capabilities.umu_run:
+            m = self.game_runner_combo.model()
+            if hasattr(m, "item") and m.item(0) is not None:
+                m.item(0).setEnabled(False)
         g_idx = self.game_runner_combo.findData(settings.default_game_runner)
         if g_idx >= 0:
             self.game_runner_combo.setCurrentIndex(g_idx)
@@ -90,8 +98,10 @@ class PreferencesDialog(QDialog):
         layout.addWidget(buttons)
 
     def updated_settings(self) -> GlobalSettings:
-        proton_data = self.proton_combo.currentData()
         proton_text = self.proton_combo.currentText().strip()
+        cur_idx = self.proton_combo.currentIndex()
+        matches_item = cur_idx >= 0 and proton_text == self.proton_combo.itemText(cur_idx).strip()
+        proton_data = self.proton_combo.currentData() if matches_item else None
         if proton_data:
             proton_path: str | None = str(proton_data)
         elif proton_text and proton_text != "Auto-detect / GE-Proton":

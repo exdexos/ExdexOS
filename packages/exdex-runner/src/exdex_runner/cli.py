@@ -19,7 +19,7 @@ from exdex_runner.menu_sync import (
     find_fallback_executables,
     refresh_desktop_caches,
     snapshot_prefix_lnks,
-    sync_prefix_shortcuts,
+    sync_prefix_shortcuts_with_targets,
 )
 from exdex_runner.models import (
     AppEntry,
@@ -88,9 +88,9 @@ def _pick_fallback_exe_if_interactive(
         )
         if ok and chosen:
             return Path(chosen)
+        return None
     except Exception:
-        pass
-    return candidates[0]
+        return candidates[0]
 
 
 def execute_install_flow(
@@ -105,6 +105,7 @@ def execute_install_flow(
 ) -> AppEntry:
     """Install a Windows installer or portable .exe into a new or existing prefix."""
     paths.ensure_dirs()
+    settings = registry.load_settings()
     is_msi = inspection.file_type == "msi" or file_path.suffix.lower() == ".msi"
 
     # Case 1: Target an existing app's prefix (patches, DLC, vcredist, mod tools)
@@ -120,7 +121,7 @@ def execute_install_flow(
         before = snapshot_prefix_lnks(Path(existing.prefix_path))
         launch_app(entry, file_path, paths, capabilities, wait=True, is_msi=is_msi)
         if decision.add_to_menu:
-            sync_prefix_shortcuts(existing, paths, before_lnks=before)
+            sync_prefix_shortcuts_with_targets(existing, paths, before_lnks=before)
         registry.upsert_app(existing)
         return existing
 
@@ -145,16 +146,14 @@ def execute_install_flow(
             prefix_path=str(prefix_path),
             sandbox_enabled=decision.sandbox_enabled,
         )
-        entry = apply_profile(base, decision.profile, capabilities)
-
-    # Save icon extracted from the binary if available
-    if inspection.icon_bytes:
-        saved_icon = save_icon_png(inspection.icon_bytes, paths.icons_dir / f"{app_id}.png")
-        if saved_icon:
-            entry.icon_path = str(saved_icon)
+        entry = apply_profile(base, decision.profile, capabilities, settings=settings)
 
     # Portable / standalone app chosen for "Install to System": copy into prefix drive_c/ExdexApps
     if inspection.classification == "application" and not is_msi:
+        if inspection.icon_bytes:
+            saved_icon = save_icon_png(inspection.icon_bytes, paths.icons_dir / f"{app_id}.png")
+            if saved_icon:
+                entry.icon_path = str(saved_icon)
         slug = _slugify(entry.name)
         dest_dir = prefix_path / "drive_c" / "ExdexApps" / slug
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -176,7 +175,7 @@ def execute_install_flow(
         registry.upsert_app(entry)
         return entry
 
-    # Standard installer (or ambiguous binary run as installer)
+    # Standard installer (or ambiguous binary run as installer): confirm Proton BEFORE saving artifacts
     resolved_entry = _resolve_proton_if_needed(
         entry, file_path, capabilities, is_msi=is_msi, interactive=interactive, parent=parent
     )
@@ -184,19 +183,23 @@ def execute_install_flow(
         return entry
     entry = resolved_entry
 
+    if inspection.icon_bytes:
+        saved_icon = save_icon_png(inspection.icon_bytes, paths.icons_dir / f"{app_id}.png")
+        if saved_icon:
+            entry.icon_path = str(saved_icon)
+
     before = snapshot_prefix_lnks(prefix_path)
-    launch_app(entry, file_path, paths, capabilities, wait=True, is_msi=is_msi)
+    rc = launch_app(entry, file_path, paths, capabilities, wait=True, is_msi=is_msi)
 
-    created_desktops: list[Path] = []
+    created_pairs: list[tuple[Path, Path]] = []
     if decision.add_to_menu:
-        created_desktops = sync_prefix_shortcuts(entry, paths, before_lnks=before)
+        created_pairs = sync_prefix_shortcuts_with_targets(entry, paths, before_lnks=before)
 
-    # Try to point entry.source_path at the primary installed executable inside the prefix
     fallback_exes = find_fallback_executables(prefix_path)
-    if created_desktops:
-        # Extract the first created .desktop's --exe target if present, else fallback
-        if fallback_exes:
-            entry.source_path = str(fallback_exes[0])
+
+    # Prefer the resolved .lnk target over alphabetical fallback
+    if created_pairs:
+        entry.source_path = str(created_pairs[0][1])
     elif fallback_exes:
         chosen_exe = (
             _pick_fallback_exe_if_interactive(fallback_exes, entry.name, parent=parent)
@@ -216,6 +219,9 @@ def execute_install_flow(
                 )
                 entry.desktop_files.append(str(desktop))
                 refresh_desktop_caches(paths.applications_dir)
+    elif isinstance(rc, int) and rc != 0:
+        # Failed/cancelled install with nothing installed -> do not register an empty broken entry
+        return entry
 
     registry.upsert_app(entry)
     return entry
@@ -229,21 +235,26 @@ def execute_prompt_decision(
     registry: AppRegistry,
     capabilities: SystemCapabilities,
     parent: Any = None,
+    interactive: bool = True,
 ) -> int:
     """Execute the action returned by :class:`PromptDialog`."""
     if decision.action == "cancel":
         return 0
 
-    if decision.auto_install_next_time:
-        settings = registry.load_settings()
-        if not settings.auto_install_detected:
-            settings.auto_install_detected = True
-            registry.save_settings(settings)
+    settings = registry.load_settings()
+    if decision.auto_install_next_time and not settings.auto_install_detected:
+        settings.auto_install_detected = True
+        registry.save_settings(settings)
 
     is_msi = inspection.file_type == "msi" or file_path.suffix.lower() == ".msi"
 
     if decision.action == "run_standalone":
         if decision.add_to_menu:
+            already_executed = (
+                bool(decision.target_prefix_app_id)
+                or inspection.classification != "application"
+                or is_msi
+            )
             entry = execute_install_flow(
                 file_path=file_path,
                 decision=decision,
@@ -252,9 +263,13 @@ def execute_prompt_decision(
                 registry=registry,
                 capabilities=capabilities,
                 parent=parent,
-                interactive=True,
+                interactive=interactive,
             )
-            launch_app(entry, Path(entry.source_path), paths, capabilities, wait=False, is_msi=is_msi)
+            # Only launch immediately when execute_install_flow copied a portable app without executing it
+            if not already_executed:
+                launch_app(
+                    entry, Path(entry.source_path), paths, capabilities, wait=False, is_msi=is_msi
+                )
             return 0
 
         # Ephemeral temporary prefix cleaned up on exit
@@ -268,9 +283,10 @@ def execute_prompt_decision(
             ),
             decision.profile,
             capabilities,
+            settings=settings,
         )
         draft = _resolve_proton_if_needed(
-            draft, file_path, capabilities, is_msi=is_msi, interactive=True, parent=parent
+            draft, file_path, capabilities, is_msi=is_msi, interactive=interactive, parent=parent
         )
         if draft is None:
             return 0
@@ -285,7 +301,7 @@ def execute_prompt_decision(
         registry=registry,
         capabilities=capabilities,
         parent=parent,
-        interactive=True,
+        interactive=interactive,
     )
     return 0
 
@@ -351,7 +367,10 @@ def main_run(argv: list[str] | None = None) -> int:
         target = Path(args.exe) if args.exe else Path(entry.source_path)
         if extra_passthrough:
             entry = replace(entry, extra_args=[*entry.extra_args, *extra_passthrough])
-        launch_app(entry, target, paths, capabilities, wait=False)
+        resolved = _resolve_proton_if_needed(entry, target, capabilities, interactive=True)
+        if resolved is None:
+            return 0
+        launch_app(resolved, target, paths, capabilities, wait=False)
         return 0
 
     if not args.file:
@@ -366,6 +385,9 @@ def main_run(argv: list[str] | None = None) -> int:
     # Explicit target-prefix execution / installation
     if args.target_prefix:
         inspection = inspect_binary(file_path)
+        if not inspection.is_valid_windows_binary:
+            print(f"exdex-run: not a valid Windows .exe/.msi binary: {file_path}", file=sys.stderr)
+            return 1
         decision = PromptDecision(
             action="install",
             app_name=inspection.app_name or file_path.stem,
@@ -387,7 +409,10 @@ def main_run(argv: list[str] | None = None) -> int:
     # Fast-launch if this exact executable is already registered
     existing = registry.find_by_exe(file_path)
     if existing is not None:
-        launch_app(existing, file_path, paths, capabilities, wait=False)
+        resolved = _resolve_proton_if_needed(existing, file_path, capabilities, interactive=True)
+        if resolved is None:
+            return 0
+        launch_app(resolved, file_path, paths, capabilities, wait=False)
         return 0
 
     inspection = inspect_binary(file_path)
@@ -440,6 +465,7 @@ def main_run(argv: list[str] | None = None) -> int:
         paths=paths,
         registry=registry,
         capabilities=capabilities,
+        interactive=True,
     )
 
 

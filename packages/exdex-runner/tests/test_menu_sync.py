@@ -117,3 +117,48 @@ def test_fallback_exe_scan_and_idempotent_cleanup(tmp_path: Path):
     assert not log.exists()
     # Second call is completely idempotent
     cleanup_app_artifacts(entry, paths)
+
+
+def test_desktop_entry_escapes_percent_backslash_quotes_and_newlines(tmp_path: Path):
+    paths = _paths(tmp_path)
+    prefix = paths.prefixes_dir / "weird-1234"
+    exe = prefix / "drive_c" / "100% App" / 'Run "Me" $1.exe'
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+
+    entry = AppEntry(
+        id="weird-1234",
+        name="100% App\nExec=evil",
+        source_path=str(exe),
+        prefix_path=str(prefix),
+    )
+    desktop = create_desktop_entry(
+        entry,
+        paths,
+        name=entry.name,
+        exe_path=exe,
+        slug="weird",
+        args=r'--cfg "C:\My App\cfg.ini" %USER%',
+    )
+    text = desktop.read_text(encoding="utf-8")
+    # Newline injection in Name must be sanitized
+    assert "\nExec=evil" not in text
+    assert "Name=100% App Exec=evil" in text
+    # % must be doubled in Exec line, and backslashes double-escaped per XDG Desktop spec
+    exec_line = next(line for line in text.splitlines() if line.startswith("Exec="))
+    assert "100%% App" in exec_line
+    assert "%%USER%%" in exec_line
+    assert r"C:\\\\My App\\\\cfg.ini" in exec_line
+
+
+def test_snapshot_discovers_uppercase_lnk_and_linux_user_dir(tmp_path: Path, monkeypatch):
+    paths = _paths(tmp_path)
+    prefix = paths.prefixes_dir / "upper-1"
+    monkeypatch.setattr("exdex_runner.menu_sync.getpass.getuser", lambda: "alice")
+    alice_sm = prefix / "drive_c" / "users" / "alice" / "Desktop"
+    alice_sm.mkdir(parents=True)
+    upper_lnk = alice_sm / "GAME.LNK"
+    upper_lnk.write_bytes(_build_lnk(r"C:\Game\Game.exe"))
+
+    snap = snapshot_prefix_lnks(prefix)
+    assert upper_lnk in snap

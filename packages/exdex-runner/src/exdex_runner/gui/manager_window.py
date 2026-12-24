@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import html
 import shutil
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QThread, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QComboBox,
@@ -19,6 +22,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressDialog,
     QPushButton,
     QSplitter,
     QToolBar,
@@ -43,6 +47,25 @@ from exdex_runner.registry import AppRegistry
 from exdex_runner.runner import build_launch_spec, launch_app
 
 
+class _TaskWorker(QThread):
+    """Run blocking Wine/Proton install tasks off the Qt main thread."""
+
+    finished_ok = Signal()
+    failed = Signal(str)
+
+    def __init__(self, fn: Callable[[], None], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            self._fn()
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        else:
+            self.finished_ok.emit()
+
+
 class ManagerWindow(QMainWindow):
     """Main ExdexOS GUI window for managing Windows apps, games, and Wine profiles."""
 
@@ -58,6 +81,7 @@ class ManagerWindow(QMainWindow):
         self.registry = registry
         self.capabilities = capabilities
         self._apps: list[AppEntry] = []
+        self._active_worker: _TaskWorker | None = None
 
         self.setWindowTitle("ExdexOS App Manager")
         self.resize(860, 560)
@@ -98,7 +122,9 @@ class ManagerWindow(QMainWindow):
         right_layout = QVBoxLayout(right)
 
         self.title_label = QLabel("Select an application", right)
+        self.title_label.setTextFormat(Qt.TextFormat.RichText)
         self.meta_label = QLabel("", right)
+        self.meta_label.setTextFormat(Qt.TextFormat.PlainText)
         self.meta_label.setWordWrap(True)
         right_layout.addWidget(self.title_label)
         right_layout.addWidget(self.meta_label)
@@ -159,13 +185,23 @@ class ManagerWindow(QMainWindow):
         ]
         self.statusBar().showMessage("  |  ".join(flags))
 
-    def reload_apps(self) -> None:
-        self._apps = self.registry.list_apps()
-        self._apply_filter()
+    def _current_selected_id(self) -> str | None:
+        item = self.app_list.currentItem()
+        if item is None:
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
 
-    def _apply_filter(self) -> None:
+    def reload_apps(self) -> None:
+        prev_id = self._current_selected_id()
+        self._apps = self.registry.list_apps()
+        self._apply_filter(preserve_id=prev_id)
+
+    def _apply_filter(self, _text: str = "", preserve_id: str | None = None) -> None:
+        target_id = preserve_id if preserve_id is not None else self._current_selected_id()
         query = self.search_edit.text().strip().lower()
+        self.app_list.blockSignals(True)
         self.app_list.clear()
+        restored_row = -1
         for app in self._apps:
             if query and query not in app.name.lower() and query not in app.id.lower():
                 continue
@@ -175,16 +211,20 @@ class ManagerWindow(QMainWindow):
             if app.icon_path and Path(app.icon_path).exists():
                 item.setIcon(QIcon(app.icon_path))
             self.app_list.addItem(item)
+            if target_id and app.id == target_id:
+                restored_row = self.app_list.count() - 1
+        self.app_list.blockSignals(False)
+
         if self.app_list.count() > 0:
-            self.app_list.setCurrentRow(0)
+            self.app_list.setCurrentRow(restored_row if restored_row >= 0 else 0)
+            self._update_detail_pane(self._selected_app())
         else:
             self._update_detail_pane(None)
 
     def _selected_app(self) -> AppEntry | None:
-        item = self.app_list.currentItem()
-        if item is None:
+        app_id = self._current_selected_id()
+        if app_id is None:
             return None
-        app_id = item.data(Qt.ItemDataRole.UserRole)
         return self.registry.get_app(app_id)
 
     def _on_selection_changed(self) -> None:
@@ -206,10 +246,12 @@ class ManagerWindow(QMainWindow):
 
         if app is None:
             self.title_label.setText("<b>No application selected</b>")
-            self.meta_label.setText("Click 'Install / Add .exe...' or double-click any .exe/.msi file.")
+            self.meta_label.setText(
+                "Click 'Install / Add .exe...' or double-click any .exe/.msi file."
+            )
             return
 
-        self.title_label.setText(f"<h3>{app.name}</h3>")
+        self.title_label.setText(f"<h3>{html.escape(app.name)}</h3>")
         self.meta_label.setText(
             f"Runner: {app.runner}  |  Arch: {app.wine_arch}  |  "
             f"Sandbox: {'On' if app.sandbox_enabled else 'Off'}\n"
@@ -223,15 +265,53 @@ class ManagerWindow(QMainWindow):
             self.quick_profile_combo.setCurrentIndex(idx)
             self.quick_profile_combo.blockSignals(False)
 
+    def _run_background_task(self, label: str, fn: Callable[[], None]) -> None:
+        progress = QProgressDialog(label, None, 0, 0, self)
+        progress.setWindowTitle("ExdexOS")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.show()
+
+        worker = _TaskWorker(fn, self)
+        self._active_worker = worker
+
+        def _done() -> None:
+            progress.close()
+            self._active_worker = None
+            self.reload_apps()
+
+        def _err(msg: str) -> None:
+            progress.close()
+            self._active_worker = None
+            QMessageBox.critical(self, "Operation Failed", msg)
+            self.reload_apps()
+
+        worker.finished_ok.connect(_done)
+        worker.failed.connect(_err)
+        worker.start()
+
     def _on_quick_profile_changed(self) -> None:
         app = self._selected_app()
         if app is None:
             return
         prof = self.quick_profile_combo.currentData()
-        if prof and prof != app.profile:
-            updated = apply_profile(app, prof, self.capabilities)
-            self.registry.upsert_app(updated)
-            self.reload_apps()
+        if not prof or prof == app.profile:
+            return
+        settings = self.registry.load_settings()
+        updated = apply_profile(app, prof, self.capabilities, settings=settings)
+        if updated.runner != app.runner:
+            reply = QMessageBox.warning(
+                self,
+                "Runner Change",
+                f"Applying the '{prof}' profile switches runner from {app.runner} to {updated.runner}.\n"
+                "Wine and Proton use different prefix internals. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                self._update_detail_pane(app)
+                return
+        self.registry.upsert_app(updated)
+        self.reload_apps()
 
     def _on_launch(self) -> None:
         app = self._selected_app()
@@ -247,7 +327,7 @@ class ManagerWindow(QMainWindow):
             if choice == "cancel":
                 return
             if choice == "fallback_wine":
-                app = apply_profile(app, "desktop", self.capabilities)
+                app = replace(app, runner="wine")
         try:
             launch_app(app, target, self.paths, self.capabilities, wait=False)
         except OSError as exc:
@@ -280,15 +360,27 @@ class ManagerWindow(QMainWindow):
         if not selected:
             return
         target = Path(selected)
-        before = snapshot_prefix_lnks(Path(app.prefix_path))
-        is_msi = target.suffix.lower() == ".msi"
-        try:
-            launch_app(app, target, self.paths, self.capabilities, wait=True, is_msi=is_msi)
+        inspection = inspect_binary(target)
+        if not inspection.is_valid_windows_binary:
+            QMessageBox.warning(self, "Invalid File", "Selected file is not a valid Windows .exe or .msi.")
+            return
+        is_msi = inspection.file_type == "msi" or target.suffix.lower() == ".msi"
+        spec = build_launch_spec(app, target, self.capabilities, is_msi=is_msi)
+        run_entry = app
+        if spec.needs_proton_download:
+            choice = confirm_proton_download(self)
+            if choice == "cancel":
+                return
+            if choice == "fallback_wine":
+                run_entry = replace(app, runner="wine")
+
+        def _work() -> None:
+            before = snapshot_prefix_lnks(Path(app.prefix_path))
+            launch_app(run_entry, target, self.paths, self.capabilities, wait=True, is_msi=is_msi)
             sync_prefix_shortcuts(app, self.paths, before_lnks=before)
             self.registry.upsert_app(app)
-            self.reload_apps()
-        except OSError as exc:
-            QMessageBox.critical(self, "Execution Failed", str(exc))
+
+        self._run_background_task(f"Running {target.name} inside {app.name}'s prefix...", _work)
 
     def _on_open_prefix(self) -> None:
         app = self._selected_app()
@@ -300,7 +392,11 @@ class ManagerWindow(QMainWindow):
         if app is None:
             return
         log_path = self.paths.logs_dir / f"{app.id}.log"
-        content = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else "No log recorded yet."
+        content = (
+            log_path.read_text(encoding="utf-8", errors="replace")
+            if log_path.exists()
+            else "No log recorded yet."
+        )
         dlg = QDialog(self)
         dlg.setWindowTitle(f"Last Log — {app.name}")
         dlg.resize(640, 400)
@@ -350,7 +446,9 @@ class ManagerWindow(QMainWindow):
         file_path = Path(selected)
         inspection = inspect_binary(file_path)
         if not inspection.is_valid_windows_binary:
-            QMessageBox.warning(self, "Invalid File", "Selected file is not a valid Windows .exe or .msi.")
+            QMessageBox.warning(
+                self, "Invalid File", "Selected file is not a valid Windows .exe or .msi."
+            )
             return
         settings = self.registry.load_settings()
         dlg = PromptDialog(
@@ -362,18 +460,24 @@ class ManagerWindow(QMainWindow):
             parent=self,
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
+            decision = dlg.decision()
             from exdex_runner.cli import execute_prompt_decision
 
-            execute_prompt_decision(
-                file_path=file_path,
-                decision=dlg.decision(),
-                inspection=inspection,
-                paths=self.paths,
-                registry=self.registry,
-                capabilities=self.capabilities,
-                parent=self,
+            def _work() -> None:
+                execute_prompt_decision(
+                    file_path=file_path,
+                    decision=decision,
+                    inspection=inspection,
+                    paths=self.paths,
+                    registry=self.registry,
+                    capabilities=self.capabilities,
+                    parent=None,
+                    interactive=False,
+                )
+
+            self._run_background_task(
+                f"Processing {decision.app_name}... syncing menu shortcuts when done.", _work
             )
-            self.reload_apps()
 
     def _on_preferences(self) -> None:
         settings = self.registry.load_settings()

@@ -184,3 +184,50 @@ def test_portable_install_to_system_copies_into_prefix_and_creates_shortcut(monk
     assert "ExdexApps" in entry.source_path
     assert len(entry.desktop_files) == 1
     assert Path(entry.desktop_files[0]).exists()
+
+
+def test_execute_install_flow_prefers_lnk_target_over_alphabetical_fallback(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    setup = tmp_path / "AppSetup.exe"
+    setup.write_bytes(_build_minimal_pe(overlay=b"Inno Setup Setup Data"))
+
+    def fake_launch_app(entry, target, p, c, wait=False, is_msi=False):
+        pfx = Path(entry.prefix_path)
+        pf = pfx / "drive_c" / "Program Files" / "MySuite"
+        pf.mkdir(parents=True, exist_ok=True)
+        # Alphabetically first secondary exe
+        (pf / "AAConfigTool.exe").write_bytes(_build_minimal_pe())
+        # Actual main exe pointed to by .lnk
+        (pf / "RealMain.exe").write_bytes(_build_minimal_pe())
+        sm = pfx / "drive_c" / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        sm.mkdir(parents=True, exist_ok=True)
+        (sm / "Real Main.lnk").write_bytes(_build_lnk(r"C:\Program Files\MySuite\RealMain.exe"))
+        return 0
+
+    monkeypatch.setattr("exdex_runner.cli.launch_app", fake_launch_app)
+    monkeypatch.setattr("exdex_runner.menu_sync.refresh_desktop_caches", lambda *a, **kw: None)
+
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="installer",
+        installer_framework="Inno Setup",
+        app_name="MySuite",
+        architecture="x64",
+    )
+    decision = PromptDecision(action="install", app_name="MySuite", profile="desktop", add_to_menu=True)
+    entry = execute_install_flow(setup, decision, inspection, paths, reg, SystemCapabilities(wine="/usr/bin/wine"))
+    assert Path(entry.source_path).name == "RealMain.exe"
+
+
+def test_target_prefix_rejects_invalid_binary(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    reg.upsert_app(
+        AppEntry(id="g-1", name="G", source_path="/tmp/g.exe", prefix_path=str(paths.prefixes_dir / "g-1"))
+    )
+    bad = tmp_path / "not_exe.exe"
+    bad.write_text("plain text", encoding="utf-8")
+    rc = main_run(["--target-prefix", "g-1", str(bad)])
+    assert rc == 1
