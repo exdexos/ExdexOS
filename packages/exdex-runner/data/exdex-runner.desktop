@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ExdexOS Windows Runner
+Comment=Run or install Windows .exe and .msi files seamlessly
+Exec=/usr/bin/exdex-run %f
+Icon=application-x-ms-dos-executable
+MimeType=application/x-ms-dos-executable;application/vnd.microsoft.portable-executable;application/x-msdos-program;application/x-msi;
+NoDisplay=true
+Terminal=false
+Categories=Utility;

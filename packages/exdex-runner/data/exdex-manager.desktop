@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ExdexOS App Manager
+Comment=Manage Windows apps, games, Wine settings, and performance profiles
+Exec=/usr/bin/exdex-manager
+Icon=applications-games
+Terminal=false
+Categories=System;Utility;Game;
