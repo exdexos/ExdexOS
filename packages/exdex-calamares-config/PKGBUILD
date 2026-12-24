@@ -1,0 +1,50 @@
+# Maintainer: ExdexOS Team
+pkgname=exdex-calamares-config
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="ExdexOS Calamares online installer configuration, pacstrap module, post-install script, and branding"
+arch=('any')
+url="https://github.com/exdexos/ExdexOS"
+license=('MIT')
+depends=(
+  'calamares'
+  'arch-install-scripts'
+  'btrfs-progs'
+  'dosfstools'
+  'grub'
+  'efibootmgr'
+  'os-prober'
+  'polkit'
+)
+
+package() {
+  # Install /etc/calamares configuration, module configs, and branding
+  find "${startdir}/etc" -type f | while IFS= read -r src; do
+    rel="${src#"${startdir}/"}"
+    install -Dm644 "${src}" "${pkgdir}/${rel}"
+  done
+
+  # Install custom Calamares pacstrap Python module
+  install -Dm644 \
+    "${startdir}/usr/lib/calamares/modules/pacstrap/module.desc" \
+    "${pkgdir}/usr/lib/calamares/modules/pacstrap/module.desc"
+  install -Dm644 \
+    "${startdir}/usr/lib/calamares/modules/pacstrap/main.py" \
+    "${pkgdir}/usr/lib/calamares/modules/pacstrap/main.py"
+
+  # Install post-install configuration script
+  install -Dm755 \
+    "${startdir}/usr/lib/exdexos/calamares-postinstall.sh" \
+    "${pkgdir}/usr/lib/exdexos/calamares-postinstall.sh"
+
+  # Install bilingual installer desktop entry
+  install -Dm644 \
+    "${startdir}/usr/share/applications/exdex-installer.desktop" \
+    "${pkgdir}/usr/share/applications/exdex-installer.desktop"
+
+  # Install bundled branding and system template assets used during post-install
+  find "${startdir}/usr/share/exdexos/installer-assets" -type f | while IFS= read -r src; do
+    rel="${src#"${startdir}/"}"
+    install -Dm644 "${src}" "${pkgdir}/${rel}"
+  done
+}
