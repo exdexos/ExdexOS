@@ -55,4 +55,4 @@ jobs:
             HOME=/home/tester \
             QT_QPA_PLATFORM=offscreen \
             PYTHONPATH="$GITHUB_WORKSPACE/packages/exdex-runner" \
-            pytest tests/ packages/exdex-runner/tests -v
+            pytest -o cache_dir=/tmp/pytest-cache tests/ packages/exdex-runner/tests -v

@@ -98,7 +98,7 @@ def test_gitignore_ignores_calamares_tarballs_and_qcow2() -> None:
     assert "*.qcow2" in lines
 
 
-def test_calamares_pkgbuild_metadata_flags_and_deps() -> None:
+def test_calamares_pkgbuild_metadata_flags_and_deps(tmp_path: Path) -> None:
     pkgbuild = CALAMARES_PKG_DIR / "PKGBUILD"
     assert pkgbuild.is_file(), f"Missing {pkgbuild}"
 
@@ -147,9 +147,11 @@ def test_calamares_pkgbuild_metadata_flags_and_deps() -> None:
     ):
         assert skipped in text, f"Expected unused module '{skipped}' in SKIP_MODULES"
 
+    srcinfo_env = {**os.environ, "BUILDDIR": str(tmp_path)}
     srcinfo_res = subprocess.run(
         ["makepkg", "--printsrcinfo"],
         cwd=CALAMARES_PKG_DIR,
+        env=srcinfo_env,
         capture_output=True,
         text=True,
     )
@@ -184,9 +186,11 @@ def test_exdex_calamares_config_pkgbuild_self_contained_and_builds(tmp_path: Pat
     # Must be self-contained inside packages/exdex-calamares-config/ for build-repo.yml CI
     assert "../.." not in text, "exdex-calamares-config PKGBUILD must not reference ../../ outside its directory"
 
+    srcinfo_env = {**os.environ, "BUILDDIR": str(tmp_path)}
     srcinfo_res = subprocess.run(
         ["makepkg", "--printsrcinfo"],
         cwd=CONFIG_PKG_DIR,
+        env=srcinfo_env,
         capture_output=True,
         text=True,
     )
