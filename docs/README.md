@@ -4,8 +4,10 @@ Welcome to the ExdexOS docs. This directory is the shared source of truth for co
 
 ## Contents
 - [Project Structure](project-structure.md) — Directory layout and where each subsystem lives.
-- [Architecture Overview](architecture.md) — Technical architecture, `.exe` integration pipeline, gaming profiles, security model, and open decisions.
+- [Architecture Overview](architecture.md) — Technical architecture, `.exe` integration pipeline, gaming profiles, security model, and locked decisions.
 - [Setup & Initialization Log](setup-log.md) — Step-by-step record of how the project was bootstrapped.
+- [`exdex-runner` Design Spec](specs/2026-12-24-exdex-runner-design.md) — Approved Track A specification.
+- [`exdex-runner` Implementation Plan](plans/2026-12-24-exdex-runner.md) — Step-by-step TDD implementation plan for Track A.
 
 ## Working Together
 - Follow the commit message rules in [`../GEMINI.md`](../GEMINI.md) (Conventional Commits, e.g., `feat(ui): ...`, `fix(core): ...`).
