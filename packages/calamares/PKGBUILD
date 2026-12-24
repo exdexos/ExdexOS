@@ -1,0 +1,105 @@
+# Maintainer: ExdexOS Team
+pkgname=calamares
+pkgver=3.4.3
+pkgrel=1
+pkgdesc="Distribution-independent installer framework (Qt 6 / KF6 build for ExdexOS)"
+arch=('x86_64')
+url="https://codeberg.org/Calamares/calamares"
+license=('GPL-3.0-or-later')
+depends=(
+  'boost-libs'
+  'cryptsetup'
+  'dmidecode'
+  'dosfstools'
+  'efibootmgr'
+  'hwinfo'
+  'icu'
+  'kbd'
+  'kconfig'
+  'kcoreaddons'
+  'kcrash'
+  'kdbusaddons'
+  'ki18n'
+  'kiconthemes'
+  'kio'
+  'kpackage'
+  'kparts'
+  'kpmcore'
+  'kservice'
+  'kwidgetsaddons'
+  'libpwquality'
+  'networkmanager'
+  'parted'
+  'polkit-qt6'
+  'python'
+  'python-yaml'
+  'qt6-5compat'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-svg'
+  'rsync'
+  'solid'
+  'squashfs-tools'
+  'upower'
+  'xorg-setxkbmap'
+  'yaml-cpp'
+)
+makedepends=(
+  'appstream-qt'
+  'boost'
+  'cmake'
+  'extra-cmake-modules'
+  'git'
+  'ninja'
+  'pybind11'
+  'qt6-tools'
+  'qt6-translations'
+)
+optdepends=(
+  'exdex-calamares-config: ExdexOS installer configuration, pacstrap module, and branding'
+)
+source=(
+  "${pkgname}-${pkgver}.tar.gz::https://codeberg.org/Calamares/calamares/releases/download/v${pkgver}/${pkgname}-${pkgver}.tar.gz"
+)
+sha256sums=(
+  '144cbbf6bdcebfb21685950db4f0777218519df095f62f4aa392f28348110d18'
+)
+
+build() {
+  local _skip_modules=(
+    dracut
+    dracutlukscfg
+    dummycpp
+    dummyprocess
+    dummypython
+    dummypythonqt
+    initramfs
+    initramfscfg
+    interactiveterminal
+    openrcdmcryptcfg
+    packagechooserq
+    plymouthcfg
+    services-openrc
+    tracking
+    unpackfs
+    webview
+    zfs
+    zfshostid
+  )
+
+  cmake -S "${pkgname}-${pkgver}" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DWITH_QT6=ON \
+    -DWITH_PYBIND11=ON \
+    -DINSTALL_CONFIG=OFF \
+    -DBUILD_TESTING=OFF \
+    -DSKIP_MODULES="${_skip_modules[*]}"
+
+  cmake --build build
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+}
