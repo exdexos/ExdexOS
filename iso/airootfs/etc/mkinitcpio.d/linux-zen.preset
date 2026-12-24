@@ -1,8 +1,9 @@
 # mkinitcpio preset file for ExdexOS Live ISO (linux-zen)
+# Do NOT set ALL_config or archiso_config here: passing `-c /etc/mkinitcpio.conf`
+# disables /etc/mkinitcpio.conf.d/*.conf drop-ins (which supply the archiso hook).
 
 ALL_kver="/boot/vmlinuz-linux-zen"
 
 PRESETS=('archiso')
 
-archiso_config="/etc/mkinitcpio.conf"
 archiso_image="/boot/initramfs-linux-zen.img"

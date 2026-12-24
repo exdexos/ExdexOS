@@ -346,6 +346,12 @@ def test_airootfs_systemd_mkinitcpio_and_profiledef_permissions_exist() -> None:
     preset = (airootfs / "etc" / "mkinitcpio.d" / "linux-zen.preset").read_text(encoding="utf-8")
     assert "/boot/vmlinuz-linux-zen" in preset
     assert "/boot/initramfs-linux-zen.img" in preset
+    # Must NOT set *_config= in preset, because mkinitcpio -c bypasses /etc/mkinitcpio.conf.d/archiso.conf
+    for raw_line in preset.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert "_config=" not in stripped, f"Preset must not override config (bypasses mkinitcpio.conf.d): {stripped}"
 
     zram = (airootfs / "etc" / "systemd" / "zram-generator.conf").read_text(encoding="utf-8")
     assert "[zram0]" in zram
@@ -477,9 +483,20 @@ def test_build_iso_rejects_skip_pkgs_with_pkg_and_incomplete_repo(tmp_path: Path
         p.write_text("#!/usr/bin/env bash\necho SHOULD_NOT_RUN >&2\nexit 99\n", encoding="utf-8")
         p.chmod(0o755)
 
+    # Create an isolated incomplete local repo DB containing only brave-bin (missing exdex-runner)
+    fake_repo = tmp_path / "local-repo"
+    fake_repo.mkdir()
+    desc_dir = tmp_path / "db-stage" / "brave-bin-1.101.68-1"
+    desc_dir.mkdir(parents=True)
+    (desc_dir / "desc").write_text("%NAME%\nbrave-bin\n", encoding="utf-8")
+    subprocess.run(
+        ["tar", "-czf", str(fake_repo / "exdexos-local.db.tar.gz"), "-C", str(tmp_path / "db-stage"), "brave-bin-1.101.68-1"],
+        check=True,
+    )
+
     res2 = subprocess.run(
         [str(script), "--skip-pkgs"],
-        env={"PATH": str(bin_dir), "HOME": str(tmp_path)},
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path), "EXDEX_LOCAL_REPO_DIR": str(fake_repo)},
         capture_output=True,
         text=True,
     )

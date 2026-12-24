@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ISO_DIR="${REPO_ROOT}/iso"
 ISO_WORK_DIR="${ISO_DIR}/work"
 ISO_OUT_DIR="${ISO_DIR}/out"
-LOCAL_REPO_DIR="${ISO_DIR}/local-repo"
+LOCAL_REPO_DIR="${EXDEX_LOCAL_REPO_DIR:-${ISO_DIR}/local-repo}"
 LOCAL_REPO_NAME="exdexos-local"
 
 CLEAN_WORK=false
