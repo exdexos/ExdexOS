@@ -267,3 +267,29 @@ def test_run_prefix_tool_rejects_empty_prefix_and_sets_winemenubuilder(monkeypat
     good_entry = AppEntry(id="a", name="A", source_path="/tmp/a.exe", prefix_path=str(tmp_path / "pfx"))
     run_prefix_tool(good_entry, "winecfg", caps)
     assert "winemenubuilder.exe=d" in captured["env"]["WINEDLLOVERRIDES"]
+
+
+def test_bwrap_detached_omits_die_with_parent_and_binds_xauthority(monkeypatch, tmp_path: Path):
+    xauth = tmp_path / ".mutter-Xwaylandauth.TEST"
+    xauth.write_bytes(b"cookie")
+    monkeypatch.setenv("XAUTHORITY", str(xauth))
+
+    exe = tmp_path / "app.exe"
+    exe.write_bytes(b"MZ")
+    entry = AppEntry(
+        id="a1",
+        name="A1",
+        source_path=str(exe),
+        prefix_path=str(tmp_path / "pfx"),
+        runner="wine",
+        sandbox_enabled=True,
+    )
+    caps = SystemCapabilities(wine="/usr/bin/wine", bwrap="/usr/bin/bwrap")
+
+    detached = build_launch_spec(entry, exe, caps, die_with_parent=False)
+    assert "--die-with-parent" not in detached.argv
+    ro_pairs = [(detached.argv[i + 1], detached.argv[i + 2]) for i, tok in enumerate(detached.argv) if tok == "--ro-bind"]
+    assert (str(xauth), str(xauth)) in ro_pairs
+
+    attached = build_launch_spec(entry, exe, caps, die_with_parent=True)
+    assert "--die-with-parent" in attached.argv

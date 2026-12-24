@@ -76,8 +76,12 @@ def _build_bwrap_prefix(
     sandbox_home: Path,
     cwd: Path,
     extra_paths: list[str],
+    die_with_parent: bool = False,
 ) -> list[str]:
-    args: list[str] = [bwrap_bin, "--die-with-parent", "--dev-bind", "/dev", "/dev", "--proc", "/proc"]
+    args: list[str] = [bwrap_bin]
+    if die_with_parent:
+        args.append("--die-with-parent")
+    args.extend(["--dev-bind", "/dev", "/dev", "--proc", "/proc"])
     for sys_dir in ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/sys"):
         if Path(sys_dir).exists():
             args.extend(["--ro-bind", sys_dir, sys_dir])
@@ -120,6 +124,12 @@ def _build_bwrap_prefix(
     if runtime_dir is not None:
         _bind_safe_runtime_sockets(args, runtime_dir)
 
+    xauth_str = os.environ.get("XAUTHORITY")
+    if xauth_str:
+        xauth_path = Path(xauth_str)
+        if xauth_path.is_file():
+            args.extend(["--ro-bind", str(xauth_path), str(xauth_path)])
+
     args.extend(["--bind", str(prefix_path), str(prefix_path)])
     if not _is_subpath(sandbox_home, prefix_path):
         args.extend(["--bind", str(sandbox_home), str(sandbox_home)])
@@ -144,6 +154,7 @@ def build_launch_spec(
     capabilities: SystemCapabilities,
     is_msi: bool = False,
     extra_dll_overrides: dict[str, str] | None = None,
+    die_with_parent: bool = False,
 ) -> LaunchSpec:
     """Build exact argv and environment for launching *target_path* using *entry*."""
     prefix_path = Path(entry.prefix_path)
@@ -228,6 +239,7 @@ def build_launch_spec(
                         sandbox_home=sandbox_home,
                         cwd=cwd,
                         extra_paths=entry.sandbox_extra_paths,
+                        die_with_parent=die_with_parent,
                     )
                     + core_cmd
                 )
@@ -352,6 +364,7 @@ def launch_app(
         capabilities=capabilities,
         is_msi=is_msi,
         extra_dll_overrides=dxvk_overrides,
+        die_with_parent=wait,
     )
 
     log_path = paths.logs_dir / f"{entry.id}.log"
@@ -368,6 +381,7 @@ def launch_app(
             cwd=str(spec.cwd) if spec.cwd.exists() else None,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
+            start_new_session=not wait,
         )
     except Exception:
         log_handle.close()
