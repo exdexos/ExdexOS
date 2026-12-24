@@ -10,7 +10,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from exdex_runner import __version__
 from exdex_runner.gui.prompt_dialog import PromptDecision
+from exdex_runner.i18n import set_language, t
 from exdex_runner.inspector import inspect_binary, save_icon_png
 from exdex_runner.integration import detect_capabilities, register_user_mime
 from exdex_runner.menu_sync import (
@@ -80,8 +82,8 @@ def _pick_fallback_exe_if_interactive(
         labels = [str(p) for p in candidates]
         chosen, ok = QInputDialog.getItem(
             parent,
-            f"Select Main Executable — {app_name}",
-            "No Start Menu shortcut was created. Pick the main executable to register:",
+            t("cli.pick_exe_title", name=app_name),
+            t("cli.pick_exe_prompt"),
             labels,
             0,
             False,
@@ -91,6 +93,22 @@ def _pick_fallback_exe_if_interactive(
         return None
     except Exception:
         return candidates[0]
+
+
+def _apply_decision_runtime(entry: AppEntry, decision: PromptDecision) -> AppEntry:
+    """Apply an explicit runtime choice made in ``PromptDialog`` onto *entry*."""
+    updates: dict[str, Any] = {}
+    if decision.runner:
+        updates["runner"] = decision.runner
+        if decision.runner == "umu":
+            updates["wine_arch"] = "win64"
+    if decision.wine_binary is not None:
+        updates["wine_binary"] = decision.wine_binary or None
+    if decision.proton_path is not None:
+        updates["proton_path"] = decision.proton_path or None
+    if not updates:
+        return entry
+    return replace(entry, **updates)
 
 
 def execute_install_flow(
@@ -147,6 +165,7 @@ def execute_install_flow(
             sandbox_enabled=decision.sandbox_enabled,
         )
         entry = apply_profile(base, decision.profile, capabilities, settings=settings)
+        entry = _apply_decision_runtime(entry, decision)
 
     # Portable / standalone app chosen for "Install to System": copy into prefix drive_c/ExdexApps
     if inspection.classification == "application" and not is_msi:
@@ -273,18 +292,22 @@ def execute_prompt_decision(
             return 0
 
         # Ephemeral temporary prefix cleaned up on exit
-        draft = decision.custom_entry or apply_profile(
-            AppEntry(
-                id="ephemeral",
-                name=decision.app_name or file_path.stem,
-                source_path=str(file_path),
-                prefix_path="",
-                sandbox_enabled=decision.sandbox_enabled,
-            ),
-            decision.profile,
-            capabilities,
-            settings=settings,
-        )
+        if decision.custom_entry is not None:
+            draft = decision.custom_entry
+        else:
+            draft = apply_profile(
+                AppEntry(
+                    id="ephemeral",
+                    name=decision.app_name or file_path.stem,
+                    source_path=str(file_path),
+                    prefix_path="",
+                    sandbox_enabled=decision.sandbox_enabled,
+                ),
+                decision.profile,
+                capabilities,
+                settings=settings,
+            )
+            draft = _apply_decision_runtime(draft, decision)
         draft = _resolve_proton_if_needed(
             draft, file_path, capabilities, is_msi=is_msi, interactive=interactive, parent=parent
         )
@@ -328,6 +351,12 @@ def _build_run_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Install user-level .desktop MIME associations for .exe and .msi files",
     )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
     return parser
 
 
@@ -356,6 +385,8 @@ def main_run(argv: list[str] | None = None) -> int:
         return 0
 
     registry = AppRegistry(paths)
+    settings = registry.load_settings()
+    set_language(settings.language)
     capabilities = detect_capabilities()
 
     # Direct fast-launch by --app-id (used by KDE .desktop search menu shortcuts)
@@ -420,8 +451,6 @@ def main_run(argv: list[str] | None = None) -> int:
         print(f"exdex-run: not a valid Windows .exe/.msi binary: {file_path}", file=sys.stderr)
         return 1
 
-    settings = registry.load_settings()
-
     # Auto-install mode for detected installers
     if inspection.classification == "installer" and settings.auto_install_detected:
         decision = PromptDecision(
@@ -477,6 +506,7 @@ def main_manager(argv: list[str] | None = None) -> int:
     paths = ExdexPaths.from_env()
     paths.ensure_dirs()
     registry = AppRegistry(paths)
+    set_language(registry.load_settings().language)
     capabilities = detect_capabilities()
     window = ManagerWindow(paths, registry, capabilities)
     window.show()

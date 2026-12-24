@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from exdex_runner.gui.runtime_widgets import RuntimeSelector
+from exdex_runner.i18n import t, translate_profile
 from exdex_runner.models import AppEntry, SystemCapabilities
 from exdex_runner.profiles import PROFILE_NAMES, apply_profile
 from exdex_runner.runner import run_prefix_tool
@@ -56,8 +58,8 @@ class SettingsDialog(QDialog):
         self.reset_prefix_requested: bool = False
         self._initial_runner = entry.runner
 
-        self.setWindowTitle(f"Settings — {entry.name}")
-        self.resize(620, 500)
+        self.setWindowTitle(t("settings.title", name=entry.name))
+        self.resize(640, 520)
 
         root = QVBoxLayout(self)
         self.tabs = QTabWidget(self)
@@ -73,6 +75,12 @@ class SettingsDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_btn is not None:
+            ok_btn.setText(t("common.ok"))
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if cancel_btn is not None:
+            cancel_btn.setText(t("common.cancel"))
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -90,15 +98,15 @@ class SettingsDialog(QDialog):
 
         self.profile_combo = QComboBox(tab)
         for prof in PROFILE_NAMES:
-            self.profile_combo.addItem(prof.replace("_", " ").title(), prof)
+            self.profile_combo.addItem(translate_profile(prof), prof)
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
 
-        form.addRow("App Name:", self.name_edit)
-        form.addRow("Executable Path:", self.exe_edit)
-        form.addRow("Working Directory:", self.working_dir_edit)
-        form.addRow("Extra Arguments:", self.extra_args_edit)
-        form.addRow("Performance Profile:", self.profile_combo)
-        self.tabs.addTab(tab, "General & Profile")
+        form.addRow(t("settings.app_name"), self.name_edit)
+        form.addRow(t("settings.exe_path"), self.exe_edit)
+        form.addRow(t("settings.working_dir"), self.working_dir_edit)
+        form.addRow(t("settings.extra_args"), self.extra_args_edit)
+        form.addRow(t("settings.profile"), self.profile_combo)
+        self.tabs.addTab(tab, t("settings.tab_general"))
 
     def _build_wine_tab(self) -> None:
         tab = QWidget(self)
@@ -106,26 +114,33 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
 
         self.runner_combo = QComboBox(tab)
-        self.runner_combo.addItem("Wine (Lightweight)", "wine")
-        self.runner_combo.addItem("Proton via umu-run (Gaming)", "umu")
+        self.runner_combo.addItem(t("settings.runner_wine"), "wine")
+        self.runner_combo.addItem(t("settings.runner_umu"), "umu")
         if not self._caps.umu_run:
             model = self.runner_combo.model()
             if hasattr(model, "item"):
                 umu_item = model.item(1)
                 if umu_item is not None:
                     umu_item.setEnabled(False)
-            self.runner_combo.setToolTip("umu-run is not installed; Wine will be used.")
+            self.runner_combo.setToolTip(t("settings.tooltip_no_umu"))
         self.runner_combo.currentIndexChanged.connect(self._sync_runner_dependent_controls)
         self.runner_combo.currentIndexChanged.connect(self._mark_custom_profile)
 
-        self.wine_bin_edit = QLineEdit(tab)
-        self.wine_bin_edit.setPlaceholderText(self._caps.wine or "System wine")
+        self.wine_selector = RuntimeSelector(
+            kind="wine",
+            runtimes=self._caps.resolved_wine_runtimes(),
+            parent=tab,
+        )
+        self.wine_combo = self.wine_selector.combo
+        self.wine_selector.selection_changed.connect(self._mark_custom_profile)
 
-        self.proton_combo = QComboBox(tab)
-        self.proton_combo.setEditable(True)
-        self.proton_combo.addItem("Auto-detect / GE-Proton", "")
-        for p in self._caps.proton_paths:
-            self.proton_combo.addItem(p, p)
+        self.proton_selector = RuntimeSelector(
+            kind="proton",
+            runtimes=self._caps.resolved_proton_runtimes(),
+            parent=tab,
+        )
+        self.proton_combo = self.proton_selector.combo
+        self.proton_selector.selection_changed.connect(self._mark_custom_profile)
 
         self.winver_combo = QComboBox(tab)
         for ver in ("win11", "win10", "win81", "win7"):
@@ -136,28 +151,28 @@ class SettingsDialog(QDialog):
         self.arch_combo.addItem("win32", "win32")
         if self._is_existing_prefix:
             self.arch_combo.setEnabled(False)
-            self.arch_combo.setToolTip("Wine architecture cannot be changed after prefix creation.")
+            self.arch_combo.setToolTip(t("settings.tooltip_arch_locked"))
 
         self.vdesktop_edit = QLineEdit(tab)
-        self.vdesktop_edit.setPlaceholderText("e.g. 1920x1080 (leave blank to disable)")
+        self.vdesktop_edit.setPlaceholderText(t("settings.virtual_desktop_placeholder"))
 
-        self.dxvk_check = QCheckBox("Enable DXVK (DirectX 9/10/11)", tab)
-        self.vkd3d_check = QCheckBox("Enable VKD3D-Proton (DirectX 12)", tab)
-        self.esync_check = QCheckBox("Enable Esync", tab)
-        self.fsync_check = QCheckBox("Enable Fsync", tab)
-        self.ntsync_check = QCheckBox("Enable NTSync", tab)
+        self.dxvk_check = QCheckBox(t("settings.dxvk"), tab)
+        self.vkd3d_check = QCheckBox(t("settings.vkd3d"), tab)
+        self.esync_check = QCheckBox(t("settings.esync"), tab)
+        self.fsync_check = QCheckBox(t("settings.fsync"), tab)
+        self.ntsync_check = QCheckBox(t("settings.ntsync"), tab)
         for chk in (self.dxvk_check, self.vkd3d_check, self.esync_check, self.fsync_check, self.ntsync_check):
             chk.toggled.connect(self._mark_custom_profile)
         if not self._caps.ntsync_available:
             self.ntsync_check.setEnabled(False)
-            self.ntsync_check.setToolTip("/dev/ntsync is not available on this kernel.")
+            self.ntsync_check.setToolTip(t("settings.tooltip_no_ntsync"))
 
-        form.addRow("Runner:", self.runner_combo)
-        form.addRow("Custom Wine Binary:", self.wine_bin_edit)
-        form.addRow("Proton Path:", self.proton_combo)
-        form.addRow("Windows Version:", self.winver_combo)
-        form.addRow("Architecture:", self.arch_combo)
-        form.addRow("Virtual Desktop:", self.vdesktop_edit)
+        form.addRow(t("settings.runner"), self.runner_combo)
+        form.addRow(t("settings.wine_version"), self.wine_selector)
+        form.addRow(t("settings.proton_version"), self.proton_selector)
+        form.addRow(t("settings.win_version"), self.winver_combo)
+        form.addRow(t("settings.arch"), self.arch_combo)
+        form.addRow(t("settings.virtual_desktop"), self.vdesktop_edit)
         layout.addLayout(form)
         layout.addWidget(self.dxvk_check)
         layout.addWidget(self.vkd3d_check)
@@ -167,17 +182,17 @@ class SettingsDialog(QDialog):
 
         has_prefix = self._is_existing_prefix and bool(self._entry.prefix_path.strip())
         tools_row = QHBoxLayout()
-        self.winecfg_btn = QPushButton("Open winecfg", tab)
+        self.winecfg_btn = QPushButton(t("settings.open_winecfg"), tab)
         self.winecfg_btn.setEnabled(has_prefix)
         if not has_prefix:
-            self.winecfg_btn.setToolTip("Create or install the prefix first before running winecfg.")
+            self.winecfg_btn.setToolTip(t("settings.tooltip_need_prefix_winecfg"))
         self.winecfg_btn.clicked.connect(lambda: self._run_tool("winecfg"))
-        self.winetricks_btn = QPushButton("Open winetricks", tab)
+        self.winetricks_btn = QPushButton(t("settings.open_winetricks"), tab)
         self.winetricks_btn.setEnabled(has_prefix and bool(self._caps.winetricks))
         if not has_prefix:
-            self.winetricks_btn.setToolTip("Create or install the prefix first before running winetricks.")
+            self.winetricks_btn.setToolTip(t("settings.tooltip_need_prefix_winetricks"))
         elif not self._caps.winetricks:
-            self.winetricks_btn.setToolTip("Install winetricks to enable this button.")
+            self.winetricks_btn.setToolTip(t("settings.tooltip_install_winetricks"))
         self.winetricks_btn.clicked.connect(lambda: self._run_tool("winetricks"))
         tools_row.addWidget(self.winecfg_btn)
         tools_row.addWidget(self.winetricks_btn)
@@ -185,107 +200,107 @@ class SettingsDialog(QDialog):
         layout.addLayout(tools_row)
         layout.addStretch()
 
-        self.tabs.addTab(tab, "Wine / Proton")
+        self.tabs.addTab(tab, t("settings.tab_wine"))
 
     def _build_gaming_tab(self) -> None:
         tab = QWidget(self)
         form = QFormLayout(tab)
 
-        self.gamemode_check = QCheckBox("Enable Feral GameMode (gamemoderun)", tab)
+        self.gamemode_check = QCheckBox(t("settings.gamemode"), tab)
         if not self._caps.gamemode:
             self.gamemode_check.setEnabled(False)
-            self.gamemode_check.setToolTip("Install gamemode to enable GameMode.")
+            self.gamemode_check.setToolTip(t("settings.tooltip_install_gamemode"))
 
-        self.gamescope_check = QCheckBox("Enable Gamescope micro-compositor", tab)
+        self.gamescope_check = QCheckBox(t("settings.gamescope"), tab)
         if not self._caps.gamescope:
             self.gamescope_check.setEnabled(False)
-            self.gamescope_check.setToolTip("Install gamescope to enable Gamescope.")
+            self.gamescope_check.setToolTip(t("settings.tooltip_install_gamescope"))
 
         self.gamescope_args_edit = QLineEdit(tab)
         self.gamescope_args_edit.setPlaceholderText("-f -W 1920 -H 1080")
         self.gamescope_args_edit.setEnabled(bool(self._caps.gamescope))
 
-        self.mangohud_check = QCheckBox("Enable MangoHud performance overlay", tab)
+        self.mangohud_check = QCheckBox(t("settings.mangohud"), tab)
         if not self._caps.mangohud:
             self.mangohud_check.setEnabled(False)
-            self.mangohud_check.setToolTip("Install mangohud to enable MangoHud.")
+            self.mangohud_check.setToolTip(t("settings.tooltip_install_mangohud"))
         for chk in (self.gamemode_check, self.gamescope_check, self.mangohud_check):
             chk.toggled.connect(self._mark_custom_profile)
 
         form.addRow(self.gamemode_check)
         form.addRow(self.gamescope_check)
-        form.addRow("Gamescope Flags:", self.gamescope_args_edit)
+        form.addRow(t("settings.gamescope_flags"), self.gamescope_args_edit)
         form.addRow(self.mangohud_check)
-        self.tabs.addTab(tab, "Gaming & Performance")
+        self.tabs.addTab(tab, t("settings.tab_gaming"))
 
     def _build_overrides_tab(self) -> None:
         tab = QWidget(self)
         layout = QVBoxLayout(tab)
 
-        layout.addWidget(QLabel("DLL Overrides (e.g. d3d11 -> n,b):", tab))
+        layout.addWidget(QLabel(t("settings.dll_header"), tab))
         self.dll_table = QTableWidget(0, 2, tab)
-        self.dll_table.setHorizontalHeaderLabels(["DLL Name", "Mode (n,b / b / n / d)"])
+        self.dll_table.setHorizontalHeaderLabels(
+            [t("settings.dll_col_name"), t("settings.dll_col_mode")]
+        )
         self.dll_table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.dll_table)
 
         dll_btns = QHBoxLayout()
-        add_dll = QPushButton("Add DLL Override", tab)
+        add_dll = QPushButton(t("settings.add_dll"), tab)
         add_dll.clicked.connect(lambda: self.dll_table.insertRow(self.dll_table.rowCount()))
-        rem_dll = QPushButton("Remove Selected", tab)
+        rem_dll = QPushButton(t("common.remove_selected"), tab)
         rem_dll.clicked.connect(lambda: self._remove_selected_row(self.dll_table))
         dll_btns.addWidget(add_dll)
         dll_btns.addWidget(rem_dll)
         dll_btns.addStretch()
         layout.addLayout(dll_btns)
 
-        layout.addWidget(QLabel("Custom Environment Variables:", tab))
+        layout.addWidget(QLabel(t("settings.env_header"), tab))
         self.env_table = QTableWidget(0, 2, tab)
-        self.env_table.setHorizontalHeaderLabels(["Variable", "Value"])
+        self.env_table.setHorizontalHeaderLabels(
+            [t("settings.env_col_var"), t("settings.env_col_val")]
+        )
         self.env_table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.env_table)
 
         env_btns = QHBoxLayout()
-        add_env = QPushButton("Add Env Var", tab)
+        add_env = QPushButton(t("settings.add_env"), tab)
         add_env.clicked.connect(lambda: self.env_table.insertRow(self.env_table.rowCount()))
-        rem_env = QPushButton("Remove Selected", tab)
+        rem_env = QPushButton(t("common.remove_selected"), tab)
         rem_env.clicked.connect(lambda: self._remove_selected_row(self.env_table))
         env_btns.addWidget(add_env)
         env_btns.addWidget(rem_env)
         env_btns.addStretch()
         layout.addLayout(env_btns)
 
-        self.tabs.addTab(tab, "Overrides & Environment")
+        self.tabs.addTab(tab, t("settings.tab_overrides"))
 
     def _build_sandbox_tab(self) -> None:
         tab = QWidget(self)
         layout = QVBoxLayout(tab)
 
-        self.sandbox_check = QCheckBox("Enable filesystem isolation (Sandbox)", tab)
+        self.sandbox_check = QCheckBox(t("prompt.sandbox"), tab)
         layout.addWidget(self.sandbox_check)
 
-        self.sandbox_info = QLabel(
-            "Wine apps run inside bubblewrap (bwrap) with an isolated HOME and read-only host access. "
-            "Proton/umu apps run inside pressure-vessel with an isolated HOME and prefix-local user folders.",
-            tab,
-        )
+        self.sandbox_info = QLabel(t("settings.sandbox_info"), tab)
         self.sandbox_info.setWordWrap(True)
         layout.addWidget(self.sandbox_info)
 
-        layout.addWidget(QLabel("Additional Host Folders Accessible to this App:", tab))
+        layout.addWidget(QLabel(t("settings.sandbox_extra_label"), tab))
         self.extra_paths_list = QListWidget(tab)
         layout.addWidget(self.extra_paths_list)
 
         row = QHBoxLayout()
-        add_path = QPushButton("Add Folder...", tab)
+        add_path = QPushButton(t("settings.add_folder"), tab)
         add_path.clicked.connect(self._add_sandbox_folder)
-        rem_path = QPushButton("Remove Selected", tab)
+        rem_path = QPushButton(t("common.remove_selected"), tab)
         rem_path.clicked.connect(self._remove_sandbox_folder)
         row.addWidget(add_path)
         row.addWidget(rem_path)
         row.addStretch()
         layout.addLayout(row)
 
-        self.tabs.addTab(tab, "Isolation & Sandbox")
+        self.tabs.addTab(tab, t("settings.tab_sandbox"))
 
     def _populate_from_entry(self, entry: AppEntry) -> None:
         self._populating = True
@@ -305,15 +320,8 @@ class SettingsDialog(QDialog):
             if r_idx >= 0:
                 self.runner_combo.setCurrentIndex(r_idx)
 
-            self.wine_bin_edit.setText(entry.wine_binary or "")
-            if entry.proton_path:
-                p_idx = self.proton_combo.findData(entry.proton_path)
-                if p_idx >= 0:
-                    self.proton_combo.setCurrentIndex(p_idx)
-                else:
-                    self.proton_combo.setCurrentText(entry.proton_path)
-            else:
-                self.proton_combo.setCurrentIndex(0)
+            self.wine_selector.set_selected_path(entry.wine_binary)
+            self.proton_selector.set_selected_path(entry.proton_path)
 
             v_idx = self.winver_combo.findData(entry.windows_version)
             if v_idx >= 0:
@@ -370,19 +378,27 @@ class SettingsDialog(QDialog):
     def _sync_runner_dependent_controls(self) -> None:
         runner = self.runner_combo.currentData()
         if runner == "umu":
+            self.wine_selector.setEnabled(False)
+            self.wine_selector.setToolTip(t("settings.tooltip_switch_wine"))
+            self.proton_selector.setEnabled(True)
+            self.proton_selector.setToolTip("")
             self.dxvk_check.setEnabled(True)
-            self.dxvk_check.setToolTip("Controlled via Proton (PROTON_USE_WINED3D).")
+            self.dxvk_check.setToolTip(t("settings.tooltip_dxvk_proton"))
             self.vkd3d_check.setEnabled(True)
-            self.vkd3d_check.setToolTip("Controlled via Proton (PROTON_NO_D3D12).")
+            self.vkd3d_check.setToolTip(t("settings.tooltip_vkd3d_proton"))
         else:
+            self.wine_selector.setEnabled(True)
+            self.wine_selector.setToolTip("")
+            self.proton_selector.setEnabled(False)
+            self.proton_selector.setToolTip(t("settings.tooltip_switch_proton"))
             has_dxvk = bool(self._caps.dxvk_dir)
             has_vkd3d = bool(self._caps.vkd3d_dir)
             self.dxvk_check.setEnabled(has_dxvk)
             if not has_dxvk:
-                self.dxvk_check.setToolTip("Install dxvk-bin or switch runner to Proton (umu-run).")
+                self.dxvk_check.setToolTip(t("settings.tooltip_install_dxvk"))
             self.vkd3d_check.setEnabled(has_vkd3d)
             if not has_vkd3d:
-                self.vkd3d_check.setToolTip("Install vkd3d-proton-bin or switch runner to Proton (umu-run).")
+                self.vkd3d_check.setToolTip(t("settings.tooltip_install_vkd3d"))
 
     def _on_profile_changed(self) -> None:
         profile = self.profile_combo.currentData()
@@ -396,7 +412,7 @@ class SettingsDialog(QDialog):
             table.removeRow(row)
 
     def _add_sandbox_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Select Host Folder to Share")
+        folder = QFileDialog.getExistingDirectory(self, t("settings.select_folder_title"))
         if folder:
             self.extra_paths_list.addItem(folder)
 
@@ -409,22 +425,30 @@ class SettingsDialog(QDialog):
         try:
             run_prefix_tool(self.updated_entry(), tool, self._caps)
         except OSError as exc:
-            QMessageBox.warning(self, "Launch Failed", f"Could not launch {tool}: {exc}")
+            QMessageBox.warning(
+                self,
+                t("settings.launch_failed_title"),
+                t("settings.launch_failed_text", tool=tool, error=exc),
+            )
 
     def _on_accept(self) -> None:
         new_runner = self.runner_combo.currentData()
         if self._is_existing_prefix and new_runner != self._initial_runner:
             box = QMessageBox(self)
-            box.setWindowTitle("Runner Changed")
+            box.setWindowTitle(t("settings.runner_changed_title"))
             box.setIcon(QMessageBox.Icon.Warning)
-            box.setText(f"Switching runner from {self._initial_runner} to {new_runner}.")
-            box.setInformativeText(
-                "Wine and Proton use different prefix internals (users/<user> vs users/steamuser). "
-                "Keep drive_c in-place or reset the prefix?"
+            box.setText(
+                t("settings.runner_changed_text", old=self._initial_runner, new=new_runner)
             )
-            inplace_btn = box.addButton("Switch In-Place", QMessageBox.ButtonRole.AcceptRole)
-            reset_btn = box.addButton("Reset Prefix", QMessageBox.ButtonRole.DestructiveRole)
-            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setInformativeText(t("settings.runner_changed_info"))
+            inplace_btn = box.addButton(
+                t("settings.switch_inplace"), QMessageBox.ButtonRole.AcceptRole
+            )
+            reset_btn = box.addButton(
+                t("settings.reset_prefix"), QMessageBox.ButtonRole.DestructiveRole
+            )
+            cancel_btn = box.addButton(t("common.cancel"), QMessageBox.ButtonRole.RejectRole)
+            box.setEscapeButton(cancel_btn)
             box.exec()
             clicked = box.clickedButton()
             if clicked is reset_btn:
@@ -456,16 +480,8 @@ class SettingsDialog(QDialog):
         except ValueError:
             gs_args = self.gamescope_args_edit.text().split()
 
-        proton_text = self.proton_combo.currentText().strip()
-        cur_idx = self.proton_combo.currentIndex()
-        matches_item = cur_idx >= 0 and proton_text == self.proton_combo.itemText(cur_idx).strip()
-        proton_data = self.proton_combo.currentData() if matches_item else None
-        if proton_data:
-            proton_path: str | None = str(proton_data)
-        elif proton_text and proton_text != "Auto-detect / GE-Proton":
-            proton_path = proton_text
-        else:
-            proton_path = None
+        wine_binary = self.wine_selector.selected_path()
+        proton_path = self.proton_selector.selected_path()
 
         extra_paths = [
             self.extra_paths_list.item(i).text()
@@ -483,7 +499,7 @@ class SettingsDialog(QDialog):
             extra_args=extra_args,
             profile=self.profile_combo.currentData() or "custom",
             runner=runner,
-            wine_binary=self.wine_bin_edit.text().strip() or None,
+            wine_binary=wine_binary,
             proton_path=proton_path,
             windows_version=self.winver_combo.currentData() or "win10",
             wine_arch=wine_arch,

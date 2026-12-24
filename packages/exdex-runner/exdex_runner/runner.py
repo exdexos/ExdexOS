@@ -69,6 +69,44 @@ def _bind_safe_runtime_sockets(args: list[str], runtime_dir: Path) -> None:
             args.extend(["--bind", str(item), str(item)])
 
 
+def _resolve_wine_sibling_tool(wine_binary: str | None, tool: str) -> str | None:
+    """Prefer a Wine helper tool (wineboot/winecfg/wineserver) next to a custom wine binary."""
+    if wine_binary:
+        sibling = Path(wine_binary).expanduser().parent / tool
+        if sibling.is_file():
+            return str(sibling)
+    return shutil.which(tool)
+
+
+def _wine_runner_ro_bind_path(
+    wine_binary: str | None,
+    prefix_path: Path,
+    runtime_dir: Path | None,
+) -> Path | None:
+    """Return a safe read-only root to bind into bwrap for non-system Wine builds."""
+    if not wine_binary:
+        return None
+    bin_path = Path(wine_binary).expanduser()
+    if not bin_path.exists():
+        return None
+    for sys_dir in ("/usr", "/lib", "/lib64", "/bin", "/sbin"):
+        sys_path = Path(sys_dir)
+        if sys_path.exists() and _is_subpath(bin_path, sys_path):
+            return None
+    parent = bin_path.parent
+    if parent.name == "bin":
+        grandparent = parent.parent
+        if grandparent.name == "files":
+            candidate = grandparent.parent
+        else:
+            candidate = grandparent
+    else:
+        candidate = parent
+    if not _is_unsafe_ro_dir(candidate, prefix_path, runtime_dir):
+        return candidate
+    return bin_path
+
+
 def _build_bwrap_prefix(
     bwrap_bin: str,
     prefix_path: Path,
@@ -77,6 +115,7 @@ def _build_bwrap_prefix(
     cwd: Path,
     extra_paths: list[str],
     die_with_parent: bool = False,
+    wine_binary: str | None = None,
 ) -> list[str]:
     args: list[str] = [bwrap_bin]
     if die_with_parent:
@@ -89,13 +128,18 @@ def _build_bwrap_prefix(
     runtime_dir_str = os.environ.get("XDG_RUNTIME_DIR")
     runtime_dir = Path(runtime_dir_str) if runtime_dir_str else None
 
+    bound_ro: set[Path] = set()
+    wine_ro = _wine_runner_ro_bind_path(wine_binary, prefix_path, runtime_dir)
+    if wine_ro is not None and wine_ro.exists() and not _is_subpath(wine_ro, prefix_path):
+        args.extend(["--ro-bind", str(wine_ro), str(wine_ro)])
+        bound_ro.add(wine_ro)
+
     # Bind external target directory (or single file if in /tmp, $HOME, or prefix ancestor) BEFORE writable mounts
     target_paths_to_expose = [target_path]
     resolved_target = target_path.resolve()
     if resolved_target != target_path:
         target_paths_to_expose.append(resolved_target)
 
-    bound_ro: set[Path] = set()
     for tpath in target_paths_to_expose:
         tdir = tpath.parent
         if _is_subpath(tdir, prefix_path):
@@ -188,8 +232,9 @@ def build_launch_spec(
 
     if effective_runner == "umu":
         umu_bin = capabilities.umu_run or "umu-run"
+        discovered_protons = capabilities.resolved_proton_runtimes()
         proton_path = entry.proton_path or (
-            capabilities.proton_paths[0] if capabilities.proton_paths else None
+            discovered_protons[0].path if discovered_protons else None
         )
         if proton_path:
             env["PROTONPATH"] = proton_path
@@ -240,6 +285,7 @@ def build_launch_spec(
                         cwd=cwd,
                         extra_paths=entry.sandbox_extra_paths,
                         die_with_parent=die_with_parent,
+                        wine_binary=wine_bin,
                     )
                     + core_cmd
                 )
@@ -304,7 +350,7 @@ def _ensure_wine_prefix_initialized(
         base_env["HOME"] = str(prefix_path / "sandbox_home")
 
     if not sys32.is_dir():
-        wineboot = shutil.which("wineboot")
+        wineboot = _resolve_wine_sibling_tool(entry.wine_binary, "wineboot")
         if wineboot:
             subprocess.run([wineboot, "-u"], env=base_env, check=False, capture_output=True)
             if entry.sandbox_enabled:
@@ -314,7 +360,7 @@ def _ensure_wine_prefix_initialized(
     ver_marker = prefix_path / ".exdex-winver"
     recorded = ver_marker.read_text(encoding="utf-8").strip() if ver_marker.exists() else ""
     if entry.windows_version and recorded != entry.windows_version and sys32.is_dir():
-        winecfg = shutil.which("winecfg")
+        winecfg = _resolve_wine_sibling_tool(entry.wine_binary, "winecfg")
         if winecfg:
             subprocess.run(
                 [winecfg, "-v", entry.windows_version],
@@ -325,8 +371,12 @@ def _ensure_wine_prefix_initialized(
             ver_marker.write_text(entry.windows_version + "\n", encoding="utf-8")
 
 
-def _wait_for_wineserver(prefix_path: Path, env: dict[str, str]) -> None:
-    wineserver = shutil.which("wineserver")
+def _wait_for_wineserver(
+    prefix_path: Path,
+    env: dict[str, str],
+    wine_binary: str | None = None,
+) -> None:
+    wineserver = _resolve_wine_sibling_tool(wine_binary, "wineserver")
     if wineserver:
         subprocess.run([wineserver, "-w"], env=env, check=False, capture_output=True)
 
@@ -394,7 +444,7 @@ def launch_app(
     try:
         rc = proc.wait()
         if spec.effective_runner == "wine":
-            _wait_for_wineserver(prefix_path, spec.env)
+            _wait_for_wineserver(prefix_path, spec.env, wine_binary=entry.wine_binary)
         if entry.sandbox_enabled:
             harden_prefix_user_dirs(prefix_path)
         return rc
@@ -446,14 +496,17 @@ def run_prefix_tool(
 
     if tool == "winecfg":
         if entry.runner == "umu" and capabilities.umu_run:
+            discovered_protons = capabilities.resolved_proton_runtimes()
             if entry.proton_path:
                 env["PROTONPATH"] = entry.proton_path
-            elif capabilities.proton_paths:
-                env["PROTONPATH"] = capabilities.proton_paths[0]
+            elif discovered_protons:
+                env["PROTONPATH"] = discovered_protons[0].path
             cmd = [capabilities.umu_run, "winecfg"]
         else:
-            cmd = [shutil.which("winecfg") or "winecfg"]
+            cmd = [_resolve_wine_sibling_tool(entry.wine_binary, "winecfg") or "winecfg"]
     elif tool == "winetricks":
+        if entry.wine_binary:
+            env["WINE"] = entry.wine_binary
         cmd = [capabilities.winetricks or shutil.which("winetricks") or "winetricks"]
     else:
         raise ValueError(f"Unsupported prefix tool: {tool!r}")

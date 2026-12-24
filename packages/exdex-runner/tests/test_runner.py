@@ -293,3 +293,62 @@ def test_bwrap_detached_omits_die_with_parent_and_binds_xauthority(monkeypatch, 
 
     attached = build_launch_spec(entry, exe, caps, die_with_parent=True)
     assert "--die-with-parent" in attached.argv
+
+
+def test_bwrap_ro_binds_custom_wine_runner_directory(tmp_path: Path):
+    wine_root = tmp_path / "lutris-wine" / "wine-ge-8-26"
+    (wine_root / "bin").mkdir(parents=True)
+    custom_wine = wine_root / "bin" / "wine"
+    custom_wine.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    exe = tmp_path / "app.exe"
+    exe.write_bytes(b"MZ")
+    entry = AppEntry(
+        id="w1",
+        name="W1",
+        source_path=str(exe),
+        prefix_path=str(tmp_path / "pfx"),
+        runner="wine",
+        wine_binary=str(custom_wine),
+        sandbox_enabled=True,
+    )
+    caps = SystemCapabilities(wine="/usr/bin/wine", bwrap="/usr/bin/bwrap")
+    spec = build_launch_spec(entry, exe, caps)
+    ro_pairs = [
+        (spec.argv[i + 1], spec.argv[i + 2])
+        for i, tok in enumerate(spec.argv)
+        if tok == "--ro-bind"
+    ]
+    assert (str(wine_root), str(wine_root)) in ro_pairs
+    assert str(custom_wine) in spec.argv
+
+
+def test_run_prefix_tool_prefers_sibling_winecfg_and_sets_wine_env(monkeypatch, tmp_path: Path):
+    from exdex_runner.runner import run_prefix_tool
+
+    wine_bin_dir = tmp_path / "wine-ge" / "bin"
+    wine_bin_dir.mkdir(parents=True)
+    custom_wine = wine_bin_dir / "wine"
+    custom_winecfg = wine_bin_dir / "winecfg"
+    custom_wine.write_text("#!/bin/sh\n", encoding="utf-8")
+    custom_winecfg.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    captured: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_popen(cmd, env=None, **kw):
+        captured.append((list(cmd), dict(env or {})))
+        return MagicMock()
+
+    monkeypatch.setattr("exdex_runner.runner.subprocess.Popen", fake_popen)
+    entry = AppEntry(
+        id="a",
+        name="A",
+        source_path="/tmp/a.exe",
+        prefix_path=str(tmp_path / "pfx"),
+        wine_binary=str(custom_wine),
+    )
+    caps = SystemCapabilities(wine="/usr/bin/wine", winetricks="/usr/bin/winetricks")
+    run_prefix_tool(entry, "winecfg", caps)
+    run_prefix_tool(entry, "winetricks", caps)
+    assert captured[0][0] == [str(custom_winecfg)]
+    assert captured[1][1]["WINE"] == str(custom_wine)

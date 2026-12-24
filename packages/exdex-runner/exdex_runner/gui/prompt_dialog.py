@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import html
 from pathlib import Path
 
@@ -21,7 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from exdex_runner.gui.runtime_widgets import (
+    populate_unified_runtime_combo,
+    read_unified_runtime_selection,
+)
 from exdex_runner.gui.settings_dialog import SettingsDialog
+from exdex_runner.i18n import t
 from exdex_runner.models import (
     AppEntry,
     GlobalSettings,
@@ -43,6 +48,9 @@ class PromptDecision:
     sandbox_enabled: bool = True
     auto_install_next_time: bool = False
     custom_entry: AppEntry | None = None
+    runner: str | None = None
+    wine_binary: str | None = None
+    proton_path: str | None = None
 
 
 class PromptDialog(QDialog):
@@ -65,8 +73,8 @@ class PromptDialog(QDialog):
         self._selected_action: str = "cancel"
         self._custom_entry: AppEntry | None = None
 
-        self.setWindowTitle("ExdexOS — Run Windows Application")
-        self.resize(500, 340)
+        self.setWindowTitle(t("prompt.title"))
+        self.resize(520, 360)
 
         root = QVBoxLayout(self)
 
@@ -100,52 +108,57 @@ class PromptDialog(QDialog):
         form = QFormLayout()
 
         self.name_edit = QLineEdit(inspection.app_name or file_path.stem, self)
-        form.addRow("Application Name:", self.name_edit)
+        form.addRow(t("prompt.app_name"), self.name_edit)
 
         self.target_prefix_combo = QComboBox(self)
-        self.target_prefix_combo.addItem("Create new isolated prefix", None)
+        self.target_prefix_combo.addItem(t("prompt.new_prefix"), None)
         for app in existing_apps:
-            self.target_prefix_combo.addItem(f"Existing prefix: {app.name} ({app.id})", app.id)
-        form.addRow("Target Prefix:", self.target_prefix_combo)
+            self.target_prefix_combo.addItem(
+                t("prompt.existing_prefix", name=app.name, id=app.id), app.id
+            )
+        form.addRow(t("prompt.target_prefix"), self.target_prefix_combo)
 
         self.profile_combo = QComboBox(self)
-        self.profile_combo.addItem("Desktop (Wine — Fast & Lightweight)", "desktop")
-        self.profile_combo.addItem("Gaming (Proton / umu-run — DXVK/VKD3D)", "gaming")
-        self.profile_combo.addItem("Low-Spec (Wine — Lightweight)", "low_spec")
+        self.profile_combo.addItem(t("profile.desktop_desc"), "desktop")
+        self.profile_combo.addItem(t("profile.gaming_desc"), "gaming")
+        self.profile_combo.addItem(t("profile.low_spec_desc"), "low_spec")
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        form.addRow("Performance Profile:", self.profile_combo)
+        form.addRow(t("prompt.profile"), self.profile_combo)
+
+        self.runtime_combo = QComboBox(self)
+        self.runtime_combo.currentIndexChanged.connect(self._on_runtime_changed)
+        form.addRow(t("prompt.runtime"), self.runtime_combo)
+        self._sync_runtime_combo_for_profile(self.profile_combo.currentData() or "desktop")
 
         root.addLayout(form)
 
-        self.add_menu_check = QCheckBox("Add to KDE search menu", self)
+        self.add_menu_check = QCheckBox(t("prompt.add_menu"), self)
         self.add_menu_check.setChecked(
             inspection.classification == "installer" or settings.auto_pin_portable_apps
         )
         root.addWidget(self.add_menu_check)
 
-        self.sandbox_check = QCheckBox("Enable filesystem isolation (Sandbox)", self)
+        self.sandbox_check = QCheckBox(t("prompt.sandbox"), self)
         self.sandbox_check.setChecked(settings.default_sandbox_enabled)
         root.addWidget(self.sandbox_check)
 
-        self.auto_install_check = QCheckBox(
-            "Automatically install detected installers next time", self
-        )
+        self.auto_install_check = QCheckBox(t("prompt.auto_install"), self)
         self.auto_install_check.setChecked(settings.auto_install_detected)
         self.auto_install_check.setVisible(inspection.classification == "installer")
         root.addWidget(self.auto_install_check)
 
         # Action buttons
         btn_row = QHBoxLayout()
-        self.configure_btn = QPushButton("Configure...", self)
+        self.configure_btn = QPushButton(t("prompt.configure"), self)
         self.configure_btn.clicked.connect(self._open_advanced)
         btn_row.addWidget(self.configure_btn)
         btn_row.addStretch()
 
-        self.run_temp_btn = QPushButton("Run Standalone (Temp)", self)
+        self.run_temp_btn = QPushButton(t("prompt.run_temp"), self)
         self.run_temp_btn.clicked.connect(lambda: self._finish("run_standalone"))
         btn_row.addWidget(self.run_temp_btn)
 
-        self.install_btn = QPushButton("Install to System", self)
+        self.install_btn = QPushButton(t("prompt.install"), self)
         self.install_btn.clicked.connect(lambda: self._finish("install"))
         btn_row.addWidget(self.install_btn)
 
@@ -154,7 +167,7 @@ class PromptDialog(QDialog):
         else:
             self.run_temp_btn.setDefault(True)
 
-        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn = QPushButton(t("common.cancel"), self)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(cancel_btn)
 
@@ -164,39 +177,90 @@ class PromptDialog(QDialog):
     def _classification_summary(inspection: InspectionResult) -> str:
         if inspection.classification == "installer":
             fw = f" ({inspection.installer_framework})" if inspection.installer_framework else ""
-            return f"Windows Installer Detected{fw}"
+            return t("prompt.badge_installer", fw=fw)
         if inspection.classification == "application":
-            return f"Windows Application ({inspection.architecture})"
-        return f"Windows Executable ({inspection.architecture})"
+            return t("prompt.badge_application", arch=inspection.architecture)
+        return t("prompt.badge_executable", arch=inspection.architecture)
 
-    def _on_profile_changed(self) -> None:
-        # Clear stale custom overrides if user explicitly switches profile after Configure...
-        self._custom_entry = None
-
-    def _open_advanced(self) -> None:
-        draft = self._custom_entry or apply_profile(
+    def _sync_runtime_combo_for_profile(self, profile: str) -> None:
+        sample = apply_profile(
             AppEntry(
                 id="draft",
                 name=self.name_edit.text().strip() or self._file_path.stem,
                 source_path=str(self._file_path),
                 prefix_path="",
-                sandbox_enabled=self.sandbox_check.isChecked(),
             ),
-            self.profile_combo.currentData() or "desktop",
+            profile,
             self._caps,
             settings=self._settings,
         )
+        populate_unified_runtime_combo(
+            self.runtime_combo,
+            self._caps,
+            current_runner=sample.runner,
+            current_wine_binary=sample.wine_binary,
+            current_proton_path=sample.proton_path,
+        )
+
+    def _on_profile_changed(self) -> None:
+        # Clear stale custom overrides if user explicitly switches profile after Configure...
+        self._custom_entry = None
+        self._sync_runtime_combo_for_profile(self.profile_combo.currentData() or "desktop")
+
+    def _on_runtime_changed(self) -> None:
+        if self._custom_entry is not None:
+            runner, wine_bin, proton_path = read_unified_runtime_selection(self.runtime_combo)
+            self._custom_entry = replace(
+                self._custom_entry,
+                runner=runner,
+                wine_binary=wine_bin if runner == "wine" else self._custom_entry.wine_binary,
+                proton_path=proton_path if runner == "umu" else self._custom_entry.proton_path,
+                wine_arch="win64" if runner == "umu" else self._custom_entry.wine_arch,
+            )
+
+    def _open_advanced(self) -> None:
+        runner, wine_bin, proton_path = read_unified_runtime_selection(self.runtime_combo)
+        if self._custom_entry is not None:
+            draft = self._custom_entry
+        else:
+            draft = apply_profile(
+                AppEntry(
+                    id="draft",
+                    name=self.name_edit.text().strip() or self._file_path.stem,
+                    source_path=str(self._file_path),
+                    prefix_path="",
+                    sandbox_enabled=self.sandbox_check.isChecked(),
+                ),
+                self.profile_combo.currentData() or "desktop",
+                self._caps,
+                settings=self._settings,
+            )
+            draft = replace(
+                draft,
+                runner=runner,
+                wine_binary=wine_bin if runner == "wine" else draft.wine_binary,
+                proton_path=proton_path if runner == "umu" else draft.proton_path,
+                wine_arch="win64" if runner == "umu" else draft.wine_arch,
+            )
         dlg = SettingsDialog(draft, self._caps, is_existing_prefix=False, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._custom_entry = dlg.updated_entry()
             self.name_edit.setText(self._custom_entry.name)
             self.sandbox_check.setChecked(self._custom_entry.sandbox_enabled)
+            populate_unified_runtime_combo(
+                self.runtime_combo,
+                self._caps,
+                current_runner=self._custom_entry.runner,
+                current_wine_binary=self._custom_entry.wine_binary,
+                current_proton_path=self._custom_entry.proton_path,
+            )
 
     def _finish(self, action: str) -> None:
         self._selected_action = action
         self.accept()
 
     def decision(self) -> PromptDecision:
+        runner, wine_bin, proton_path = read_unified_runtime_selection(self.runtime_combo)
         return PromptDecision(
             action=self._selected_action,
             app_name=self.name_edit.text().strip() or self._file_path.stem,
@@ -206,4 +270,7 @@ class PromptDialog(QDialog):
             sandbox_enabled=self.sandbox_check.isChecked(),
             auto_install_next_time=self.auto_install_check.isChecked(),
             custom_entry=self._custom_entry,
+            runner=runner,
+            wine_binary=wine_bin,
+            proton_path=proton_path,
         )

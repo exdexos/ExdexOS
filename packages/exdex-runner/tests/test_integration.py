@@ -2,9 +2,12 @@ from pathlib import Path
 
 from exdex_runner.integration import (
     WINDOWS_MIME_TYPES,
+    _discover_steam_library_common_dirs,
     configure_wine_dxvk,
     detect_capabilities,
     discover_proton_installations,
+    discover_proton_runtimes,
+    discover_wine_runtimes,
     harden_prefix_user_dirs,
     register_user_mime,
 )
@@ -146,3 +149,64 @@ def test_register_user_mime_quotes_binary_with_spaces(monkeypatch, tmp_path: Pat
     register_user_mime(paths, run_xdg_mime=False)
     runner_text = (paths.applications_dir / "exdex-runner.desktop").read_text(encoding="utf-8")
     assert 'Exec="/opt/My Exdex/exdex-run" %f' in runner_text
+
+
+def test_discover_proton_runtimes_reads_vdf_display_name_and_deduplicates(tmp_path: Path):
+    compat = tmp_path / "compatibilitytools.d"
+    cachy = compat / "proton-cachyos-slr"
+    cachy.mkdir(parents=True)
+    (cachy / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+    (cachy / "compatibilitytool.vdf").write_text(
+        '"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "proton-cachyos-slr"\n    {\n'
+        '      "display_name" "Proton-CachyOS (SLR)"\n    }\n  }\n}\n',
+        encoding="utf-8",
+    )
+
+    # Duplicate symlink in a second root should be deduplicated
+    compat2 = tmp_path / "compat2"
+    compat2.mkdir()
+    (compat2 / "alias-cachy").symlink_to(cachy)
+
+    exp = compat / "Proton - Experimental"
+    exp.mkdir(parents=True)
+    (exp / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    runtimes = discover_proton_runtimes([compat, compat2])
+    assert len(runtimes) == 2
+    by_path = {rt.path: rt for rt in runtimes}
+    assert by_path[str(cachy)].name == "Proton-CachyOS (SLR)"
+    assert by_path[str(exp)].name == "Proton - Experimental"
+
+
+def test_discover_wine_runtimes_finds_custom_builds_and_skips_proton_dirs(tmp_path: Path):
+    runners = tmp_path / "runners"
+    lutris_wine = runners / "wine-ge-8-26-x86_64"
+    (lutris_wine / "bin").mkdir(parents=True)
+    (lutris_wine / "bin" / "wine").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    bottles_wine = runners / "soda-9.0-1"
+    (bottles_wine / "files" / "bin").mkdir(parents=True)
+    (bottles_wine / "files" / "bin" / "wine").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # Proton folder also has files/bin/wine, but must be skipped by Wine discovery
+    proton_dir = runners / "GE-Proton9-20"
+    (proton_dir / "files" / "bin").mkdir(parents=True)
+    (proton_dir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+    (proton_dir / "files" / "bin" / "wine").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    found = discover_wine_runtimes(search_roots=[runners], probe_version=False)
+    names = [rt.name for rt in found]
+    assert names == ["soda-9.0-1", "wine-ge-8-26-x86_64"]
+    assert all(rt.kind == "wine" for rt in found)
+
+
+def test_discover_steam_library_common_dirs_parses_vdf(tmp_path: Path):
+    steam_root = tmp_path / "Steam"
+    (steam_root / "steamapps").mkdir(parents=True)
+    extra_lib = tmp_path / "NVMeLibrary"
+    (steam_root / "steamapps" / "libraryfolders.vdf").write_text(
+        f'"libraryfolders"\n{{\n  "0"\n  {{\n    "path"\t\t"{extra_lib}"\n  }}\n}}\n',
+        encoding="utf-8",
+    )
+    extra = _discover_steam_library_common_dirs([(steam_root, "Steam")])
+    assert extra == [(extra_lib / "steamapps" / "common", "Steam")]

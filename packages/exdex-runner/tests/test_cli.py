@@ -231,3 +231,45 @@ def test_target_prefix_rejects_invalid_binary(monkeypatch, tmp_path: Path):
     bad.write_text("plain text", encoding="utf-8")
     rc = main_run(["--target-prefix", "g-1", str(bad)])
     assert rc == 1
+
+
+def test_execute_install_flow_honors_prompt_decision_runtime(monkeypatch, tmp_path: Path):
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    portable = tmp_path / "GameTool.exe"
+    portable.write_bytes(_build_minimal_pe())
+    monkeypatch.setattr("exdex_runner.menu_sync.refresh_desktop_caches", lambda *a, **kw: None)
+
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="application",
+        app_name="GameTool",
+        architecture="x64",
+    )
+    decision = PromptDecision(
+        action="install",
+        app_name="GameTool",
+        profile="gaming",
+        add_to_menu=False,
+        runner="umu",
+        proton_path="/opt/GE-Proton9-20",
+    )
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        proton_paths=["/opt/GE-Proton9-20"],
+    )
+    entry = execute_install_flow(portable, decision, inspection, paths, reg, caps)
+    assert entry.runner == "umu"
+    assert entry.proton_path == "/opt/GE-Proton9-20"
+    assert entry.wine_arch == "win64"
+
+
+def test_cli_version_outputs_1_0_0(capsys):
+    import pytest
+
+    with pytest.raises(SystemExit) as exc:
+        main_run(["--version"])
+    assert exc.value.code == 0
+    assert "1.0.0" in capsys.readouterr().out

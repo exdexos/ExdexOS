@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from exdex_runner.i18n import t
+
 
 def confirm_proton_download(parent: QWidget | None = None) -> str:
     """Ask before allowing ``umu-run`` to auto-download GE-Proton (~400 MB).
@@ -11,16 +13,15 @@ def confirm_proton_download(parent: QWidget | None = None) -> str:
     Returns ``"download"``, ``"fallback_wine"``, or ``"cancel"``.
     """
     box = QMessageBox(parent)
-    box.setWindowTitle("Proton Runtime Required")
+    box.setWindowTitle(t("proton_dl.title"))
     box.setIcon(QMessageBox.Icon.Question)
-    box.setText("No local Proton installation was found for umu-run.")
-    box.setInformativeText(
-        "umu-run can automatically download GE-Proton (~400 MB) on first launch, "
-        "or you can fall back to system Wine right now."
-    )
-    dl_btn = box.addButton("Download GE-Proton", QMessageBox.ButtonRole.AcceptRole)
-    wine_btn = box.addButton("Use Wine Instead", QMessageBox.ButtonRole.ActionRole)
-    box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setText(t("proton_dl.text"))
+    box.setInformativeText(t("proton_dl.info"))
+    dl_btn = box.addButton(t("proton_dl.download_btn"), QMessageBox.ButtonRole.AcceptRole)
+    wine_btn = box.addButton(t("proton_dl.wine_btn"), QMessageBox.ButtonRole.ActionRole)
+    cancel_btn = box.addButton(t("common.cancel"), QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(dl_btn)
+    box.setEscapeButton(cancel_btn)
     box.exec()
     clicked = box.clickedButton()
     if clicked is dl_btn:

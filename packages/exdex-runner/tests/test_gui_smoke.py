@@ -11,6 +11,7 @@ from exdex_runner.models import (
     AppEntry,
     GlobalSettings,
     InspectionResult,
+    RuntimeInstallation,
     SystemCapabilities,
 )
 from exdex_runner.paths import ExdexPaths
@@ -194,4 +195,169 @@ def test_manager_window_escapes_html_and_preserves_selection(qapp, tmp_path: Pat
     assert "&lt;img src=x&gt;Evil" in win.title_label.text()
     win.reload_apps()
     assert win._selected_app().id == "b-2"
+    win.close()
+
+
+def test_settings_dialog_shows_named_wine_and_proton_runtimes(qapp):
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        wine_runtimes=[
+            RuntimeInstallation("Wine 10.0", "/usr/bin/wine", "wine", "System"),
+            RuntimeInstallation(
+                "wine-ge-8-26", "/home/u/.local/share/lutris/runners/wine/wine-ge-8-26/bin/wine", "wine", "Lutris"
+            ),
+        ],
+        proton_runtimes=[
+            RuntimeInstallation("GE-Proton9-20", "/opt/GE-Proton9-20", "proton", "Steam"),
+            RuntimeInstallation("Proton - Experimental", "/opt/Proton - Experimental", "proton", "Steam"),
+        ],
+        proton_paths=["/opt/GE-Proton9-20", "/opt/Proton - Experimental"],
+    )
+    entry = AppEntry(
+        id="app-1",
+        name="MyApp",
+        source_path="/tmp/app.exe",
+        prefix_path="/tmp/pfx/app-1",
+        runner="wine",
+        wine_binary="/home/u/.local/share/lutris/runners/wine/wine-ge-8-26/bin/wine",
+    )
+    dlg = SettingsDialog(entry, caps, is_existing_prefix=True)
+
+    # Dropdown shows clean human-readable names, not raw paths
+    assert dlg.wine_combo.currentText() == "wine-ge-8-26 [Lutris]"
+    assert dlg.wine_selector.isEnabled() is True
+    assert dlg.proton_selector.isEnabled() is False
+    assert dlg.proton_combo.itemText(1) == "GE-Proton9-20 [Steam]"
+    assert dlg.proton_combo.itemText(2) == "Proton - Experimental [Steam]"
+    assert dlg.updated_entry().wine_binary == "/home/u/.local/share/lutris/runners/wine/wine-ge-8-26/bin/wine"
+
+    # Switch runner to Proton -> Proton selector enables, Wine disables
+    dlg.runner_combo.setCurrentIndex(1)
+    assert dlg.proton_selector.isEnabled() is True
+    assert dlg.wine_selector.isEnabled() is False
+    dlg.proton_combo.setCurrentIndex(2)
+    updated = dlg.updated_entry()
+    assert updated.runner == "umu"
+    assert updated.proton_path == "/opt/Proton - Experimental"
+    dlg.close()
+
+
+def test_preferences_dialog_selects_named_default_wine_and_proton(qapp):
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        wine_runtimes=[
+            RuntimeInstallation("Wine 10.0", "/usr/bin/wine", "wine", "System"),
+            RuntimeInstallation("wine-ge-8-26", "/opt/wine-ge/bin/wine", "wine", "Lutris"),
+        ],
+        proton_runtimes=[
+            RuntimeInstallation("GE-Proton9-20", "/opt/GE-Proton9-20", "proton", "Steam"),
+        ],
+        proton_paths=["/opt/GE-Proton9-20"],
+    )
+    initial = GlobalSettings(
+        default_wine_binary="/opt/wine-ge/bin/wine",
+        default_proton_path="/opt/GE-Proton9-20",
+    )
+    dlg = PreferencesDialog(initial, caps)
+    assert dlg.wine_combo.currentText() == "wine-ge-8-26 [Lutris]"
+    assert dlg.proton_combo.currentText() == "GE-Proton9-20 [Steam]"
+    result = dlg.updated_settings()
+    assert result.default_wine_binary == "/opt/wine-ge/bin/wine"
+    assert result.default_proton_path == "/opt/GE-Proton9-20"
+    dlg.close()
+
+
+def test_prompt_dialog_shows_unified_runtime_names_and_syncs_with_profile(qapp, tmp_path: Path):
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        wine_runtimes=[
+            RuntimeInstallation("Wine 10.0", "/usr/bin/wine", "wine", "System"),
+            RuntimeInstallation("wine-ge-8-26", "/opt/wine-ge/bin/wine", "wine", "Lutris"),
+        ],
+        proton_runtimes=[
+            RuntimeInstallation("GE-Proton9-20", "/opt/GE-Proton9-20", "proton", "Steam"),
+            RuntimeInstallation("Proton - Experimental", "/opt/Proton - Experimental", "proton", "Steam"),
+        ],
+        proton_paths=["/opt/GE-Proton9-20", "/opt/Proton - Experimental"],
+    )
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="application",
+        app_name="CoolGame",
+        architecture="x64",
+    )
+    dlg = PromptDialog(
+        inspection=inspection,
+        file_path=tmp_path / "game.exe",
+        existing_apps=[],
+        settings=GlobalSettings(),
+        capabilities=caps,
+    )
+    labels = [dlg.runtime_combo.itemText(i) for i in range(dlg.runtime_combo.count())]
+    assert "Wine: Wine 10.0 [System]" in labels
+    assert "Wine: wine-ge-8-26 [Lutris]" in labels
+    assert "Proton: GE-Proton9-20 [Steam]" in labels
+    assert "Proton: Proton - Experimental [Steam]" in labels
+
+    # Desktop profile defaults to Wine; switching to Gaming auto-selects Proton
+    assert dlg.runtime_combo.currentText() == "Wine: Wine 10.0 [System]"
+    dlg.profile_combo.setCurrentIndex(1)  # gaming
+    assert dlg.runtime_combo.currentText() == "Proton: GE-Proton9-20 [Steam]"
+
+    # User picks Proton - Experimental directly from the prompt
+    exp_idx = labels.index("Proton: Proton - Experimental [Steam]")
+    dlg.runtime_combo.setCurrentIndex(exp_idx)
+    dlg._selected_action = "install"
+    decision = dlg.decision()
+    assert decision.runner == "umu"
+    assert decision.proton_path == "/opt/Proton - Experimental"
+    dlg.close()
+
+
+def test_manager_window_displays_runtime_names_and_quick_switches(qapp, tmp_path: Path):
+    paths = ExdexPaths.from_env(
+        {
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    reg = AppRegistry(paths)
+    reg.upsert_app(
+        AppEntry(
+            id="game-1",
+            name="CyberGame",
+            source_path="/tmp/cyber.exe",
+            prefix_path=str(paths.prefixes_dir / "game-1"),
+            profile="gaming",
+            runner="umu",
+            proton_path="/opt/GE-Proton9-20",
+        )
+    )
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        wine_runtimes=[RuntimeInstallation("Wine 10.0", "/usr/bin/wine", "wine", "System")],
+        proton_runtimes=[
+            RuntimeInstallation("GE-Proton9-20", "/opt/GE-Proton9-20", "proton", "Steam"),
+            RuntimeInstallation("Proton - Experimental", "/opt/Proton - Experimental", "proton", "Steam"),
+        ],
+        proton_paths=["/opt/GE-Proton9-20", "/opt/Proton - Experimental"],
+    )
+    win = ManagerWindow(paths, reg, caps)
+    assert "GE-Proton9-20" in win.app_list.item(0).text()
+    assert "GE-Proton9-20 [Steam]" in win.meta_label.text()
+    assert win.quick_runtime_combo.currentText() == "Proton: GE-Proton9-20 [Steam]"
+
+    # Quick-switch from GE-Proton9-20 to Proton - Experimental (same runner -> instant save)
+    labels = [win.quick_runtime_combo.itemText(i) for i in range(win.quick_runtime_combo.count())]
+    win.quick_runtime_combo.setCurrentIndex(labels.index("Proton: Proton - Experimental [Steam]"))
+    saved = reg.get_app("game-1")
+    assert saved is not None
+    assert saved.proton_path == "/opt/Proton - Experimental"
+    assert "Proton - Experimental [Steam]" in win.meta_label.text()
     win.close()

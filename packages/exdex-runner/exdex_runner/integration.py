@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from exdex_runner.models import SystemCapabilities
+from exdex_runner.models import (
+    RuntimeInstallation,
+    SystemCapabilities,
+    infer_proton_name,
+    infer_wine_name,
+)
 from exdex_runner.paths import ExdexPaths
 
 WINDOWS_MIME_TYPES: tuple[str, ...] = (
@@ -31,34 +38,223 @@ _DXVK_DLLS: tuple[str, ...] = ("d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.d
 _VKD3D_DLLS: tuple[str, ...] = ("d3d12.dll", "d3d12core.dll")
 
 
-def _default_proton_roots() -> list[Path]:
+_STEAM_LIBRARY_PATH_RE = re.compile(r'"path"\s+"([^"]+)"', re.IGNORECASE)
+
+
+def _discover_steam_library_common_dirs(steam_roots: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    """Parse Steam ``libraryfolders.vdf`` files to find ``steamapps/common`` on secondary drives."""
+    extra: list[tuple[Path, str]] = []
+    seen_vdfs: set[Path] = set()
+    for steam_root, source in steam_roots:
+        vdf = steam_root / "steamapps" / "libraryfolders.vdf"
+        if not vdf.is_file():
+            continue
+        try:
+            resolved_vdf = vdf.resolve()
+        except OSError:
+            resolved_vdf = vdf
+        if resolved_vdf in seen_vdfs:
+            continue
+        seen_vdfs.add(resolved_vdf)
+        try:
+            content = vdf.read_text(encoding="utf-8", errors="ignore")[:262144]
+        except OSError:
+            continue
+        for match in _STEAM_LIBRARY_PATH_RE.finditer(content):
+            raw_path = match.group(1).replace("\\\\", "\\").strip()
+            if raw_path:
+                extra.append((Path(raw_path) / "steamapps" / "common", source))
+    return extra
+
+
+def _default_proton_roots_with_source() -> list[tuple[Path, str]]:
+    home = Path.home()
+    flatpak_steam = (
+        home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam"
+    )
+    steam_roots = [
+        (home / ".steam" / "steam", "Steam"),
+        (home / ".local" / "share" / "Steam", "Steam"),
+        (flatpak_steam, "Steam Flatpak"),
+    ]
+    roots: list[tuple[Path, str]] = [
+        (home / ".steam" / "steam" / "compatibilitytools.d", "Steam"),
+        (home / ".local" / "share" / "Steam" / "compatibilitytools.d", "Steam"),
+        (home / ".steam" / "root" / "compatibilitytools.d", "Steam"),
+        (Path("/usr/share/steam/compatibilitytools.d"), "System"),
+        (home / ".steam" / "steam" / "steamapps" / "common", "Steam"),
+        (home / ".local" / "share" / "Steam" / "steamapps" / "common", "Steam"),
+        (flatpak_steam / "compatibilitytools.d", "Steam Flatpak"),
+        (flatpak_steam / "steamapps" / "common", "Steam Flatpak"),
+        *_discover_steam_library_common_dirs(steam_roots),
+        (home / ".config" / "heroic" / "tools" / "proton", "Heroic"),
+        (home / ".local" / "share" / "lutris" / "runners" / "proton", "Lutris"),
+        (home / ".local" / "share" / "bottles" / "runners", "Bottles"),
+        (home / ".local" / "share" / "exdex" / "runners" / "proton", "ExdexOS"),
+    ]
+    return roots
+
+
+def _default_wine_roots_with_source() -> list[tuple[Path, str, bool]]:
+    """Return ``(directory, source_label, wine_prefix_only)`` search roots for Wine builds."""
     home = Path.home()
     return [
-        home / ".steam" / "steam" / "compatibilitytools.d",
-        home / ".local" / "share" / "Steam" / "compatibilitytools.d",
-        Path("/usr/share/steam/compatibilitytools.d"),
-        home / ".steam" / "steam" / "steamapps" / "common",
-        home / ".local" / "share" / "Steam" / "steamapps" / "common",
+        (home / ".local" / "share" / "lutris" / "runners" / "wine", "Lutris", False),
+        (home / ".config" / "heroic" / "tools" / "wine", "Heroic", False),
+        (home / ".local" / "share" / "bottles" / "runners", "Bottles", False),
+        (home / ".local" / "share" / "exdex" / "runners" / "wine", "ExdexOS", False),
+        (home / ".local" / "share" / "wine" / "runners", "Local", False),
+        (Path("/opt"), "System", True),
     ]
 
 
-def discover_proton_installations(search_roots: list[Path] | None = None) -> list[Path]:
-    """Return sorted Proton directories containing a ``proton`` launcher script."""
-    roots = _default_proton_roots() if search_roots is None else search_roots
-    found: list[Path] = []
+def _format_wine_version(raw_output: str, fallback: str) -> str:
+    first_line = next((line.strip() for line in raw_output.splitlines() if line.strip()), "")
+    if not first_line:
+        return fallback
+    if first_line.lower().startswith("wine-"):
+        return f"Wine {first_line[5:]}"
+    return first_line
+
+
+def _probe_wine_version_name(binary: Path, fallback: str) -> str:
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return fallback
+    try:
+        proc = subprocess.run(
+            [str(binary), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return _format_wine_version(proc.stdout, fallback)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return fallback
+
+
+def discover_proton_runtimes(
+    search_roots: list[Path] | None = None,
+) -> list[RuntimeInstallation]:
+    """Return discovered Proton installations with human-readable display names."""
+    roots = (
+        _default_proton_roots_with_source()
+        if search_roots is None
+        else [(r, "") for r in search_roots]
+    )
+    found: list[RuntimeInstallation] = []
     seen: set[Path] = set()
-    for root in roots:
+    for root, source in roots:
         if not root.is_dir():
             continue
-        for child in sorted(root.iterdir()):
+        try:
+            children = sorted(root.iterdir())
+        except OSError:
+            continue
+        for child in children:
             if not child.is_dir():
                 continue
             proton_bin = child / "proton"
             if proton_bin.is_file():
-                resolved = child.resolve()
+                try:
+                    resolved = child.resolve()
+                except OSError:
+                    resolved = child
                 if resolved not in seen:
                     seen.add(resolved)
-                    found.append(child)
+                    found.append(
+                        RuntimeInstallation(
+                            name=infer_proton_name(child),
+                            path=str(child),
+                            kind="proton",
+                            source=source,
+                        )
+                    )
+    return found
+
+
+def discover_proton_installations(search_roots: list[Path] | None = None) -> list[Path]:
+    """Return sorted Proton directories containing a ``proton`` launcher script."""
+    return [Path(rt.path) for rt in discover_proton_runtimes(search_roots)]
+
+
+def discover_wine_runtimes(
+    search_roots: list[Path] | None = None,
+    probe_version: bool = True,
+) -> list[RuntimeInstallation]:
+    """Return discovered system and custom Wine installations with display names."""
+    found: list[RuntimeInstallation] = []
+    seen: set[Path] = set()
+
+    if search_roots is None:
+        for cmd in ("wine", "wine-staging", "wine-tkg", "wine-ge"):
+            bin_str = shutil.which(cmd)
+            if not bin_str:
+                continue
+            bin_path = Path(bin_str)
+            try:
+                resolved = bin_path.resolve()
+            except OSError:
+                resolved = bin_path
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            fallback = infer_wine_name(bin_path)
+            name = _probe_wine_version_name(bin_path, fallback) if probe_version else fallback
+            found.append(
+                RuntimeInstallation(
+                    name=name,
+                    path=bin_str,
+                    kind="wine",
+                    source="System",
+                )
+            )
+
+    roots = (
+        _default_wine_roots_with_source()
+        if search_roots is None
+        else [(r, "", False) for r in search_roots]
+    )
+    for root, source, wine_prefix_only in roots:
+        if not root.is_dir():
+            continue
+        try:
+            children = sorted(root.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if not child.is_dir():
+                continue
+            if wine_prefix_only and not child.name.lower().startswith("wine"):
+                continue
+            # Proton directories belong under Proton (umu-run), not plain Wine
+            if (child / "proton").is_file():
+                continue
+            candidate_bin: Path | None = None
+            for rel in (("bin", "wine"), ("files", "bin", "wine"), ("bin", "wine64")):
+                cand = child.joinpath(*rel)
+                if cand.is_file():
+                    candidate_bin = cand
+                    break
+            if candidate_bin is None:
+                continue
+            try:
+                resolved = candidate_bin.resolve()
+            except OSError:
+                resolved = candidate_bin
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            found.append(
+                RuntimeInstallation(
+                    name=child.name,
+                    path=str(candidate_bin),
+                    kind="wine",
+                    source=source,
+                )
+            )
     return found
 
 
@@ -70,11 +266,17 @@ def _find_first_existing_dir(candidates: tuple[str, ...]) -> str | None:
     return None
 
 
-def detect_capabilities(search_roots: list[Path] | None = None) -> SystemCapabilities:
+def detect_capabilities(
+    search_roots: list[Path] | None = None,
+    wine_search_roots: list[Path] | None = None,
+) -> SystemCapabilities:
     """Inspect the host environment for Wine, Proton/umu, gaming wrappers, and DXVK/VKD3D."""
-    proton_dirs = [str(p) for p in discover_proton_installations(search_roots)]
+    proton_runtimes = discover_proton_runtimes(search_roots)
+    wine_runtimes = discover_wine_runtimes(wine_search_roots)
+    proton_dirs = [rt.path for rt in proton_runtimes]
+    wine_bin = shutil.which("wine") or (wine_runtimes[0].path if wine_runtimes else None)
     return SystemCapabilities(
-        wine=shutil.which("wine"),
+        wine=wine_bin,
         umu_run=shutil.which("umu-run"),
         gamemode=shutil.which("gamemoderun"),
         gamescope=shutil.which("gamescope"),
@@ -82,6 +284,8 @@ def detect_capabilities(search_roots: list[Path] | None = None) -> SystemCapabil
         bwrap=shutil.which("bwrap"),
         winetricks=shutil.which("winetricks"),
         proton_paths=proton_dirs,
+        wine_runtimes=wine_runtimes,
+        proton_runtimes=proton_runtimes,
         dxvk_dir=_find_first_existing_dir(("/usr/share/dxvk", "/usr/lib/dxvk")),
         vkd3d_dir=_find_first_existing_dir(("/usr/share/vkd3d-proton", "/usr/lib/vkd3d-proton")),
         ntsync_available=Path("/dev/ntsync").exists(),
@@ -228,7 +432,9 @@ def _runner_desktop_content(exec_bin: str = "exdex-run") -> str:
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=ExdexOS Windows Runner\n"
+        "Name[tr]=ExdexOS Windows Çalıştırıcısı\n"
         "Comment=Run or install Windows .exe and .msi files seamlessly\n"
+        "Comment[tr]=Windows .exe ve .msi dosyalarını sorunsuz çalıştırın veya kurun\n"
         f"Exec={_quote_desktop_bin(exec_bin)} %f\n"
         "Icon=application-x-ms-dos-executable\n"
         f"MimeType={mime_str}\n"
@@ -243,11 +449,13 @@ def _manager_desktop_content(exec_bin: str = "exdex-manager") -> str:
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=ExdexOS App Manager\n"
+        "Name[tr]=ExdexOS Uygulama Yöneticisi\n"
         "Comment=Manage Windows apps, games, Wine settings, and performance profiles\n"
+        "Comment[tr]=Windows uygulamalarını, oyunları, Wine ayarlarını ve performans profillerini yönetin\n"
         f"Exec={_quote_desktop_bin(exec_bin)}\n"
         "Icon=applications-games\n"
         "Terminal=false\n"
-        "Categories=System;Utility;Game;\n"
+        "Categories=Utility;\n"
     )
 
 

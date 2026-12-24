@@ -20,6 +20,10 @@ def apply_profile(
         raise ValueError(f"Unknown profile: {profile!r}")
 
     caps = capabilities or SystemCapabilities(wine="wine")
+    wine_default = (
+        entry.wine_binary
+        or (settings.default_wine_binary if settings and settings.default_wine_binary else None)
+    )
     proton_default = (
         entry.proton_path
         or (settings.default_proton_path if settings and settings.default_proton_path else None)
@@ -35,6 +39,7 @@ def apply_profile(
             entry,
             profile="desktop",
             runner="umu" if use_umu else "wine",
+            wine_binary=entry.wine_binary if use_umu else wine_default,
             proton_path=proton_default if use_umu else entry.proton_path,
             wine_arch="win64" if use_umu else entry.wine_arch,
             dxvk=False,
@@ -54,6 +59,7 @@ def apply_profile(
             entry,
             profile="gaming",
             runner="umu" if use_umu else "wine",
+            wine_binary=entry.wine_binary if use_umu else wine_default,
             proton_path=proton_default if use_umu else entry.proton_path,
             wine_arch="win64" if use_umu else entry.wine_arch,
             dxvk=True if use_umu else bool(caps.dxvk_dir),
@@ -71,6 +77,7 @@ def apply_profile(
         entry,
         profile="low_spec",
         runner="wine",
+        wine_binary=wine_default,
         dxvk=bool(caps.dxvk_dir),
         vkd3d=False,
         esync=True,

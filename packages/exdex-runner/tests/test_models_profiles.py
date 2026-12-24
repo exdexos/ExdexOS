@@ -1,6 +1,12 @@
 from pathlib import Path
 
-from exdex_runner.models import AppEntry, GlobalSettings, SystemCapabilities
+from exdex_runner.models import (
+    AppEntry,
+    GlobalSettings,
+    RuntimeInstallation,
+    SystemCapabilities,
+    infer_wine_name,
+)
 from exdex_runner.paths import ExdexPaths
 from exdex_runner.profiles import apply_profile
 
@@ -115,3 +121,42 @@ def test_paths_resolves_localized_desktop_dir_from_user_dirs(tmp_path: Path):
         }
     )
     assert paths.desktop_dir == tmp_path / "Masaüstü"
+
+
+def test_runtime_name_inference_and_describe_runtime():
+    assert infer_wine_name("/usr/bin/wine") == "System Wine"
+    assert infer_wine_name("/opt/wine-staging/bin/wine") == "wine-staging"
+    assert infer_wine_name("/home/u/.local/share/bottles/runners/soda-9.0/files/bin/wine") == "soda-9.0"
+
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        wine_runtimes=[
+            RuntimeInstallation("Wine 10.0", "/usr/bin/wine", "wine", "System"),
+            RuntimeInstallation("wine-ge-8-26", "/opt/wine-ge/bin/wine", "wine", "Lutris"),
+        ],
+        proton_runtimes=[
+            RuntimeInstallation("GE-Proton9-20", "/opt/GE-Proton9-20", "proton", "Steam"),
+        ],
+    )
+    assert caps.describe_runtime("wine", wine_binary="/opt/wine-ge/bin/wine") == "wine-ge-8-26"
+    assert (
+        caps.describe_runtime("wine", wine_binary="/opt/wine-ge/bin/wine", include_source=True)
+        == "wine-ge-8-26 [Lutris]"
+    )
+    assert caps.describe_runtime("umu", proton_path="/opt/GE-Proton9-20") == "GE-Proton9-20"
+    assert caps.describe_runtime("umu", proton_path=None) == "Auto (GE-Proton9-20)"
+
+
+def test_apply_profile_respects_default_wine_binary():
+    entry = AppEntry(id="a-1", name="App", source_path="/tmp/a.exe", prefix_path="/tmp/p")
+    caps = SystemCapabilities(wine="/usr/bin/wine", umu_run="/usr/bin/umu-run")
+    settings = GlobalSettings(default_wine_binary="/opt/wine-ge/bin/wine")
+
+    desk = apply_profile(entry, "desktop", caps, settings=settings)
+    assert desk.runner == "wine"
+    assert desk.wine_binary == "/opt/wine-ge/bin/wine"
+
+    low = apply_profile(entry, "low_spec", caps, settings=settings)
+    assert low.runner == "wine"
+    assert low.wine_binary == "/opt/wine-ge/bin/wine"

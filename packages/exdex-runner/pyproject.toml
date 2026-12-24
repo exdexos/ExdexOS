@@ -1,11 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "exdex-runner"
-version = "0.1.0"
+version = "1.0.0"
 description = "ExdexOS Windows .exe/.msi runner, installer detector, and Wine/Proton profile manager"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "pefile>=2024.8.26",
@@ -22,7 +25,9 @@ exdex-run = "exdex_runner.cli:main_run"
 exdex-manager = "exdex_runner.cli:main_manager"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["."]
+include = ["exdex_runner*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
