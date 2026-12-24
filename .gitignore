@@ -1,6 +1,7 @@
 # Archiso build artifacts
 iso/work/
 iso/out/
+iso/local-repo/
 *.iso
 *.iso.sig
 *.sha256
@@ -8,6 +9,7 @@ iso/out/
 # Arch packages & build directories
 packages/*/pkg/
 packages/*/src/
+packages/brave-bin/*.zip
 *.pkg.tar.zst
 *.pkg.tar.xz
 *.pkg.tar.zst.sig

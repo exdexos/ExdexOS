@@ -1,0 +1,58 @@
+# Maintainer: ExdexOS Team
+pkgname=brave-bin
+pkgver=1.101.68
+pkgrel=1
+pkgdesc="Web browser that blocks ads and trackers by default (official binary release)"
+arch=('x86_64')
+url="https://brave.com"
+license=('MPL-2.0' 'BSD-3-Clause' 'LicenseRef-custom')
+depends=(
+  'alsa-lib'
+  'gtk3'
+  'libxss'
+  'nss'
+  'ttf-font'
+)
+optdepends=(
+  'cups: Printer support'
+  'libnotify: Native desktop notifications'
+  'xdg-desktop-portal-kde: Native KDE Plasma file dialogs'
+)
+provides=('brave' 'brave-browser')
+conflicts=('brave')
+options=('!strip')
+source=(
+  "brave-browser-${pkgver}-linux-amd64.zip::https://github.com/brave/brave-browser/releases/download/v${pkgver}/brave-browser-${pkgver}-linux-amd64.zip"
+  'brave-bin.sh'
+  'brave-browser.desktop'
+)
+noextract=("brave-browser-${pkgver}-linux-amd64.zip")
+sha256sums=(
+  '16025d66821f88489aea93993f71c5d8136b779d2cce02b4dad3e63694fc9947'
+  'SKIP'
+  'SKIP'
+)
+
+package() {
+  install -dm755 "${pkgdir}/opt/brave-bin"
+  bsdtar -xf "${srcdir}/brave-browser-${pkgver}-linux-amd64.zip" -C "${pkgdir}/opt/brave-bin"
+
+  # Ensure standard directory/file permissions and sandbox helper mode if present
+  chmod -R a+rX "${pkgdir}/opt/brave-bin"
+  if [[ -f "${pkgdir}/opt/brave-bin/chrome-sandbox" ]]; then
+    chmod 4755 "${pkgdir}/opt/brave-bin/chrome-sandbox"
+  fi
+
+  install -Dm755 "${srcdir}/brave-bin.sh" "${pkgdir}/usr/bin/brave"
+  ln -s brave "${pkgdir}/usr/bin/brave-browser"
+
+  install -Dm644 "${srcdir}/brave-browser.desktop" \
+    "${pkgdir}/usr/share/applications/brave-browser.desktop"
+
+  for size in 16 24 32 48 64 128 256; do
+    if [[ -f "${pkgdir}/opt/brave-bin/product_logo_${size}.png" ]]; then
+      install -Dm644 "${pkgdir}/opt/brave-bin/product_logo_${size}.png" \
+        "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps/brave-desktop.png"
+    fi
+  done
+}
