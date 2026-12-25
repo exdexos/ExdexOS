@@ -1,7 +1,7 @@
 # Maintainer: ExdexOS Team
 pkgname=calamares
 pkgver=3.4.3
-pkgrel=1
+pkgrel=2
 pkgdesc="Distribution-independent installer framework (Qt 6 / KF6 build for ExdexOS)"
 arch=('x86_64')
 url="https://codeberg.org/Calamares/calamares"
@@ -64,6 +64,15 @@ source=(
 sha256sums=(
   '144cbbf6bdcebfb21685950db4f0777218519df095f62f4aa392f28348110d18'
 )
+
+prepare() {
+  # KPMCore 26+ returns capitalized "Btrfs" for C-locale nameForType(), which breaks
+  # case-sensitive "btrfs" checks in Calamares's fstab/initcpiocfg/grubcfg/bootloader modules.
+  sed -i 's/FileSystem::nameForType( t, { QStringLiteral( "C" ) } );/FileSystem::nameForType( t, { QStringLiteral( "C" ) } ).toLower();/' \
+    "${pkgname}-${pkgver}/src/libcalamares/partition/FileSystem.cpp"
+  grep -q 'FileSystem::nameForType( t, { QStringLiteral( "C" ) } ).toLower();' \
+    "${pkgname}-${pkgver}/src/libcalamares/partition/FileSystem.cpp"
+}
 
 build() {
   local _skip_modules=(
