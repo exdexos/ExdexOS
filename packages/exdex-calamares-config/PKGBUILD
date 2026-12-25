@@ -1,23 +1,24 @@
 # Maintainer: ExdexOS Team
 pkgname=exdex-calamares-config
 pkgver=1.0.0
-pkgrel=2
+pkgrel=6
 pkgdesc="ExdexOS Calamares online installer configuration, pacstrap module, post-install script, and branding"
 arch=('any')
 url="https://github.com/exdexos/ExdexOS"
 license=('MIT')
-depends=(
-  'calamares'
-  'arch-install-scripts'
-  'btrfs-progs'
-  'dosfstools'
-  'grub'
-  'efibootmgr'
-  'os-prober'
-  'polkit'
-)
 
 package() {
+  depends=(
+    'calamares'
+    'arch-install-scripts'
+    'btrfs-progs'
+    'dosfstools'
+    'grub'
+    'efibootmgr'
+    'os-prober'
+    'polkit'
+  )
+
   # Install /etc/calamares configuration, module configs, and branding
   find "${startdir}/etc" -type f | while IFS= read -r src; do
     rel="${src#"${startdir}/"}"
@@ -32,10 +33,18 @@ package() {
     "${startdir}/usr/lib/calamares/modules/pacstrap/main.py" \
     "${pkgdir}/usr/lib/calamares/modules/pacstrap/main.py"
 
-  # Install post-install configuration script
+  # Install post-install and GPU detection scripts
   install -Dm755 \
     "${startdir}/usr/lib/exdexos/calamares-postinstall.sh" \
     "${pkgdir}/usr/lib/exdexos/calamares-postinstall.sh"
+  install -Dm755 \
+    "${startdir}/usr/lib/exdexos/calamares-detect-gpu.sh" \
+    "${pkgdir}/usr/lib/exdexos/calamares-detect-gpu.sh"
+
+  # Install Live ISO GPU detection systemd unit
+  install -Dm644 \
+    "${startdir}/usr/lib/systemd/system/exdex-calamares-gpu-detect.service" \
+    "${pkgdir}/usr/lib/systemd/system/exdex-calamares-gpu-detect.service"
 
   # Install bilingual installer desktop entry
   install -Dm644 \

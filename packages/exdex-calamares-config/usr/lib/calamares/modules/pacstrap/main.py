@@ -28,6 +28,7 @@ except ImportError:  # pragma: no cover - allows standalone unit testing
 
 DEFAULT_PACMAN_CONF = "/etc/calamares/pacman-online.conf"
 DEFAULT_MIRRORLIST = "/etc/pacman.d/mirrorlist"
+DEFAULT_RESOLV_CONF = "/etc/resolv.conf"
 
 
 def pretty_name() -> str:
@@ -52,7 +53,12 @@ def build_pacstrap_command(
     pacman_conf: str,
     packages: Iterable[str],
 ) -> list[str]:
-    """Construct the ``pacstrap -K -C`` command line for online base installation."""
+    """Construct the isolated ``pacstrap -K -C`` command line for online base installation.
+
+    Runs inside ``unshare --mount --propagation slave`` so ``pacstrap``'s internal
+    ``chroot_setup``/``chroot_teardown`` cannot propagate ``umount`` events (such as
+    ``/dev/pts`` and ``/dev/shm``) back to the Live ISO host or disturb Calamares mounts.
+    """
     if not root_mount_point or not str(root_mount_point).strip():
         raise ValueError("rootMountPoint must be a non-empty path")
     if not pacman_conf or not str(pacman_conf).strip():
@@ -62,15 +68,27 @@ def build_pacstrap_command(
     if not deduped:
         raise ValueError("basePackages must contain at least one package")
 
-    return ["pacstrap", "-K", "-C", str(pacman_conf), str(root_mount_point), *deduped]
+    return [
+        "unshare",
+        "--mount",
+        "--propagation",
+        "slave",
+        "pacstrap",
+        "-K",
+        "-C",
+        str(pacman_conf),
+        str(root_mount_point),
+        *deduped,
+    ]
 
 
 def sync_target_pacman_config(
     root_mount_point: str,
     pacman_conf: str,
     mirrorlist_src: str = DEFAULT_MIRRORLIST,
+    resolv_conf_src: str = DEFAULT_RESOLV_CONF,
 ) -> None:
-    """Copy pacman-online.conf and mirrorlist into the installed target root."""
+    """Copy pacman-online.conf, mirrorlist, and resolv.conf into the installed target root."""
     root = Path(root_mount_point)
     etc_dir = root / "etc"
     etc_dir.mkdir(parents=True, exist_ok=True)
@@ -81,6 +99,39 @@ def sync_target_pacman_config(
         pacman_d = etc_dir / "pacman.d"
         pacman_d.mkdir(parents=True, exist_ok=True)
         shutil.copy2(mirror_path, pacman_d / "mirrorlist")
+
+    resolv_path = Path(resolv_conf_src)
+    if resolv_path.is_file():
+        target_resolv = etc_dir / "resolv.conf"
+        if target_resolv.is_symlink():
+            target_resolv.unlink()
+        shutil.copyfile(resolv_path, target_resolv)
+
+
+def normalize_partition_filesystems(partitions: object) -> tuple[list[dict[str, object]], bool]:
+    """Lowercase ``partition["fs"]`` entries (e.g. KPMCore 26 ``"Btrfs"`` -> ``"btrfs"``).
+
+    Calamares 3.4.3's ``fstab``, ``initcpiocfg``, ``grubcfg``, and ``bootloader`` modules
+    compare ``partition["fs"] == "btrfs"`` case-sensitively, so normalizing here before
+    those modules run prevents missing Btrfs subvolumes in ``/etc/fstab``.
+    """
+    if not isinstance(partitions, list):
+        return [], False
+
+    normalized: list[dict[str, object]] = []
+    changed = False
+    for entry in partitions:
+        if isinstance(entry, dict) and isinstance(entry.get("fs"), str):
+            fs_val = entry["fs"]
+            lowered = fs_val.lower()
+            if lowered != fs_val:
+                updated = dict(entry)
+                updated["fs"] = lowered
+                normalized.append(updated)
+                changed = True
+                continue
+        normalized.append(entry)
+    return normalized, changed
 
 
 def _log_debug(message: str) -> None:
@@ -211,6 +262,7 @@ def run() -> tuple[str, str] | None:
     config = libcalamares.job.configuration or {}
     pacman_conf = str(config.get("pacmanConf", DEFAULT_PACMAN_CONF))
     mirrorlist_path = str(config.get("mirrorlistPath", DEFAULT_MIRRORLIST))
+    resolv_conf_path = str(config.get("resolvConfPath", DEFAULT_RESOLV_CONF))
     raw_packages = config.get("basePackages", [])
 
     if not Path(pacman_conf).is_file():
@@ -234,12 +286,18 @@ def run() -> tuple[str, str] | None:
 
     _set_progress(0.95)
     try:
-        sync_target_pacman_config(root_mount_point, pacman_conf, mirrorlist_path)
+        sync_target_pacman_config(root_mount_point, pacman_conf, mirrorlist_path, resolv_conf_path)
     except OSError as exc:
         return (
             "Base system installation failed",
             f"Failed copying pacman configuration into target root: {exc}",
         )
+
+    partitions = libcalamares.globalstorage.value("partitions")
+    normalized_partitions, changed = normalize_partition_filesystems(partitions)
+    if changed and hasattr(libcalamares.globalstorage, "insert"):
+        libcalamares.globalstorage.insert("partitions", normalized_partitions)
+        _log_debug("exdexos/pacstrap: normalized partition filesystem names to lowercase for downstream modules")
 
     _set_progress(1.0)
     return None

@@ -25,15 +25,6 @@
     - lib32-ocl-icd
     - lib32-sqlite
 
-- name: "NVIDIA Open Kernel Driver (RTX 20xx / GTX 16xx+)"
-  description: "Open kernel module NVIDIA driver (nvidia-open-dkms) with linux-zen headers and 64-bit/32-bit Vulkan/OpenGL userspace. Automatically enables nvidia_drm.modeset=1 in GRUB."
-  selected: false
-  packages:
-    - nvidia-open-dkms
-    - linux-zen-headers
-    - nvidia-utils
-    - lib32-nvidia-utils
-
 - name: "Extra Multimedia & Archive Tools"
   description: "VLC media player and KDE video/graphics file thumbnails for Dolphin."
   selected: false

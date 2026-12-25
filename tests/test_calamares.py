@@ -23,6 +23,7 @@ MODULES_DIR = ETC_CALAMARES / "modules"
 BRANDING_DIR = ETC_CALAMARES / "branding" / "exdexos"
 PACSTRAP_MOD_DIR = CONFIG_PKG_DIR / "usr" / "lib" / "calamares" / "modules" / "pacstrap"
 POSTINSTALL_SCRIPT = CONFIG_PKG_DIR / "usr" / "lib" / "exdexos" / "calamares-postinstall.sh"
+GPU_DETECT_SCRIPT = CONFIG_PKG_DIR / "usr" / "lib" / "exdexos" / "calamares-detect-gpu.sh"
 INSTALLER_DESKTOP = CONFIG_PKG_DIR / "usr" / "share" / "applications" / "exdex-installer.desktop"
 INSTALLER_ASSETS_DIR = CONFIG_PKG_DIR / "usr" / "share" / "exdexos" / "installer-assets"
 ISO_DIR = REPO_ROOT / "iso"
@@ -112,6 +113,7 @@ def test_calamares_pkgbuild_metadata_flags_and_deps(tmp_path: Path) -> None:
         "https://codeberg.org/Calamares/calamares/releases/download/v3.4.3/calamares-3.4.3.tar.gz" in text
     )
     assert CALAMARES_SHA256 in text
+    assert "FileSystem.cpp" in text and ".toLower()" in text
     for flag in (
         "-G Ninja",
         "-DCMAKE_BUILD_TYPE=Release",
@@ -245,14 +247,18 @@ def test_exdex_calamares_config_pkgbuild_self_contained_and_builds(tmp_path: Pat
         "etc/calamares/branding/exdexos/exdexos-logo.png",
         "etc/calamares/branding/exdexos/exdexos-banner.png",
         "etc/calamares/modules/pacstrap.conf",
+        "etc/calamares/modules/packagechooser-gpu.conf",
         "etc/calamares/modules/mount.conf",
         "etc/calamares/modules/partition.conf",
         "etc/calamares/modules/netinstall.conf",
         "etc/calamares/modules/packages.conf",
+        "etc/calamares/modules/umount.conf",
         "etc/calamares/modules/shellprocess-exdex-postinstall.conf",
         "usr/lib/calamares/modules/pacstrap/module.desc",
         "usr/lib/calamares/modules/pacstrap/main.py",
         "usr/lib/exdexos/calamares-postinstall.sh",
+        "usr/lib/exdexos/calamares-detect-gpu.sh",
+        "usr/lib/systemd/system/exdex-calamares-gpu-detect.service",
         "usr/share/applications/exdex-installer.desktop",
     ):
         assert expected in members, f"Built package missing {expected}"
@@ -285,8 +291,11 @@ def test_settings_conf_wires_online_pipeline_and_instances() -> None:
     assert settings["branding"] == "exdexos"
     assert settings["dont-chroot"] is False
 
-    # Verify instances map shellprocess@exdex-postinstall
+    # Verify instances map packagechooser@gpu-drivers and shellprocess@exdex-postinstall
     instances = {item["id"]: item for item in settings.get("instances", [])}
+    assert "gpu-drivers" in instances
+    assert instances["gpu-drivers"]["module"] == "packagechooser"
+    assert (MODULES_DIR / instances["gpu-drivers"]["config"]).is_file()
     assert "exdex-postinstall" in instances
     assert instances["exdex-postinstall"]["module"] == "shellprocess"
     assert (MODULES_DIR / instances["exdex-postinstall"]["config"]).is_file()
@@ -301,8 +310,19 @@ def test_settings_conf_wires_online_pipeline_and_instances() -> None:
         if "exec" in block:
             exec_steps.extend(block["exec"])
 
-    for step in ("welcome", "locale", "keyboard", "partition", "netinstall", "users", "summary", "finished"):
+    for step in (
+        "welcome",
+        "locale",
+        "keyboard",
+        "partition",
+        "packagechooser@gpu-drivers",
+        "netinstall",
+        "users",
+        "summary",
+        "finished",
+    ):
         assert step in show_steps, f"Missing UI step '{step}' in settings.conf"
+    assert show_steps.index("partition") < show_steps.index("packagechooser@gpu-drivers") < show_steps.index("netinstall")
 
     required_exec = [
         "partition",
@@ -379,12 +399,24 @@ def test_partition_mount_grub_bootloader_and_services_configs() -> None:
     assert initcpio["kernel"] == "linux-zen"
 
     grubcfg = _load_yaml(MODULES_DIR / "grubcfg.conf")
+    assert grubcfg["always_use_defaults"] is True
+    assert grubcfg["keep_distributor"] is False
     defaults = grubcfg["defaults"]
     assert defaults["GRUB_DISTRIBUTOR"] == "ExdexOS"
     assert defaults["GRUB_DISABLE_OS_PROBER"] is False
     # GRUB cannot write grubenv on Btrfs ("sparse file not allowed")
     assert defaults["GRUB_DEFAULT"] == 0
     assert defaults["GRUB_SAVEDEFAULT"] is False
+
+    shellprocess_cfg = _load_yaml(MODULES_DIR / "shellprocess-exdex-postinstall.conf")
+    assert shellprocess_cfg["dontChroot"] is True
+    script_entries = shellprocess_cfg["script"]
+    cmd_str = script_entries[0]["command"] if isinstance(script_entries[0], dict) else script_entries[0]
+    assert "${ROOT}" in cmd_str, "Calamares 3.4.3 shellprocess requires ${ROOT} macro syntax"
+    assert "@@ROOT@@" not in cmd_str, "Legacy @@ROOT@@ macro is not expanded in Calamares 3.4.3"
+
+    umount_cfg = _load_yaml(MODULES_DIR / "umount.conf")
+    assert umount_cfg["emergency"] is True
 
     bootloader = _load_yaml(MODULES_DIR / "bootloader.conf")
     assert bootloader["efiBootLoader"] == "grub"
@@ -423,35 +455,48 @@ def test_pacstrap_and_netinstall_packages_exist_and_are_disjoint() -> None:
     assert netinstall_cfg["groupsUrl"] == "file:///etc/calamares/netinstall-groups.yaml"
 
     groups = _load_yaml(ETC_CALAMARES / "netinstall-groups.yaml")
-    assert isinstance(groups, list) and len(groups) == 4
-    by_name = {g["name"]: g for g in groups}
+    assert isinstance(groups, list) and len(groups) == 3
 
     # Verify expected groups & default selections
     gaming_group = next(g for g in groups if "Gaming" in g["name"])
-    nvidia_group = next(g for g in groups if "NVIDIA" in g["name"])
     media_group = next(g for g in groups if "Multimedia" in g["name"])
     dev_group = next(g for g in groups if "Developer" in g["name"])
 
     assert gaming_group["selected"] is True
-    assert nvidia_group["selected"] is False
     assert media_group["selected"] is False
     assert dev_group["selected"] is False
 
-    for nv_pkg in ("nvidia-open-dkms", "linux-zen-headers", "nvidia-utils", "lib32-nvidia-utils"):
-        assert nv_pkg in nvidia_group["packages"]
+    gpu_cfg = _load_yaml(MODULES_DIR / "packagechooser-gpu.conf")
+    assert gpu_cfg["mode"] == "required"
+    assert gpu_cfg["method"] == "packages"
+    assert gpu_cfg["labels"]["step"] == "Graphics Driver"
+    assert "step[tr]" in gpu_cfg["labels"]
+    assert gpu_cfg["default"] in ("open-source", "nvidia-proprietary")
+
+    gpu_items = {item["id"]: item for item in gpu_cfg["items"]}
+    assert set(gpu_items) == {"nvidia-proprietary", "open-source"}
+    for item in gpu_items.values():
+        assert "name[tr]" in item
+        assert "description[tr]" in item
+
+    nv_pkgs = gpu_items["nvidia-proprietary"]["packages"]
+    for nv_pkg in ("nvidia-open-dkms", "linux-zen-headers", "nvidia-utils", "lib32-nvidia-utils", "nvidia-settings"):
+        assert nv_pkg in nv_pkgs
+    assert gpu_items["open-source"]["packages"] == []
 
     netinstall_pkgs: list[str] = []
     for g in groups:
         netinstall_pkgs.extend(g["packages"])
     assert len(netinstall_pkgs) == len(set(netinstall_pkgs)), "Duplicate packages across netinstall groups"
 
-    # Base packages and netinstall packages must be completely disjoint
-    overlap = set(base_pkgs) & set(netinstall_pkgs)
-    assert not overlap, f"Overlap between pacstrap.conf and netinstall-groups.yaml: {overlap}"
+    # Base packages, GPU driver packages, and netinstall packages must be completely disjoint
+    assert not (set(base_pkgs) & set(netinstall_pkgs)), "Overlap between pacstrap.conf and netinstall-groups.yaml"
+    assert not (set(base_pkgs) & set(nv_pkgs)), "Overlap between pacstrap.conf and packagechooser-gpu.conf"
+    assert not (set(netinstall_pkgs) & set(nv_pkgs)), "Overlap between netinstall-groups.yaml and packagechooser-gpu.conf"
 
     # Verify every single package exists in official Arch core/extra/multilib OR local packages/
     avail = _official_arch_packages() | _local_packages()
-    all_target_pkgs = base_pkgs + netinstall_pkgs
+    all_target_pkgs = base_pkgs + netinstall_pkgs + nv_pkgs
     missing = [p for p in all_target_pkgs if p not in avail]
     assert not missing, f"Unknown packages in installer configs: {missing}"
 
@@ -516,20 +561,48 @@ def test_pacstrap_helpers_dedup_command_and_config_sync(tmp_path: Path) -> None:
     ]
 
     cmd = mod.build_pacstrap_command("/mnt/target", "/etc/calamares/pacman-online.conf", ["base", "linux-zen", "base"])
-    assert cmd == ["pacstrap", "-K", "-C", "/etc/calamares/pacman-online.conf", "/mnt/target", "base", "linux-zen"]
+    assert cmd == [
+        "unshare",
+        "--mount",
+        "--propagation",
+        "slave",
+        "pacstrap",
+        "-K",
+        "-C",
+        "/etc/calamares/pacman-online.conf",
+        "/mnt/target",
+        "base",
+        "linux-zen",
+    ]
 
     target_root = tmp_path / "target"
-    target_root.mkdir()
+    (target_root / "etc").mkdir(parents=True)
+    (target_root / "etc" / "resolv.conf").symlink_to("/run/systemd/resolve/stub-resolv.conf")
     pacman_src = tmp_path / "pacman-online.conf"
     pacman_src.write_text("[exdexos]\nServer = https://example.test\n", encoding="utf-8")
     mirror_src = tmp_path / "mirrorlist"
     mirror_src.write_text("Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n", encoding="utf-8")
+    resolv_real = tmp_path / "resolv-real.conf"
+    resolv_real.write_text("nameserver 1.1.1.1\n", encoding="utf-8")
+    resolv_src = tmp_path / "resolv.conf"
+    resolv_src.symlink_to(resolv_real)
 
-    mod.sync_target_pacman_config(str(target_root), str(pacman_src), str(mirror_src))
+    mod.sync_target_pacman_config(str(target_root), str(pacman_src), str(mirror_src), str(resolv_src))
     assert (target_root / "etc" / "pacman.conf").read_text(encoding="utf-8") == pacman_src.read_text(encoding="utf-8")
     assert (target_root / "etc" / "pacman.d" / "mirrorlist").read_text(encoding="utf-8") == mirror_src.read_text(
         encoding="utf-8"
     )
+    target_resolv = target_root / "etc" / "resolv.conf"
+    assert target_resolv.is_file() and not target_resolv.is_symlink()
+    assert target_resolv.read_text(encoding="utf-8") == "nameserver 1.1.1.1\n"
+
+    normalized, changed = mod.normalize_partition_filesystems(
+        [{"mountPoint": "/", "fs": "Btrfs"}, {"mountPoint": "/boot/efi", "fs": "fat32"}]
+    )
+    assert changed is True
+    assert normalized == [{"mountPoint": "/", "fs": "btrfs"}, {"mountPoint": "/boot/efi", "fs": "fat32"}]
+    _, changed_again = mod.normalize_partition_filesystems(normalized)
+    assert changed_again is False
 
 
 def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -541,14 +614,24 @@ def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pyte
     pacman_conf.write_text("[core]\n[exdexos]\n", encoding="utf-8")
     mirrorlist = tmp_path / "mirrorlist"
     mirrorlist.write_text("Server = https://mirror.example/$repo/os/$arch\n", encoding="utf-8")
+    resolv_conf = tmp_path / "resolv.conf"
+    resolv_conf.write_text("nameserver 9.9.9.9\n", encoding="utf-8")
 
     progress_calls: list[float] = []
+    gs_store: dict[str, Any] = {
+        "rootMountPoint": str(target_root),
+        "partitions": [{"mountPoint": "/", "fs": "Btrfs"}, {"mountPoint": "/boot/efi", "fs": "fat32"}],
+    }
     fake_lib = types.SimpleNamespace(
-        globalstorage=types.SimpleNamespace(value=lambda k: str(target_root) if k == "rootMountPoint" else None),
+        globalstorage=types.SimpleNamespace(
+            value=lambda k: gs_store.get(k),
+            insert=lambda k, v: gs_store.__setitem__(k, v),
+        ),
         job=types.SimpleNamespace(
             configuration={
                 "pacmanConf": str(pacman_conf),
                 "mirrorlistPath": str(mirrorlist),
+                "resolvConfPath": str(resolv_conf),
                 "basePackages": ["base", "linux-zen", "base"],
             },
             setprogress=lambda v: progress_calls.append(v),
@@ -557,7 +640,18 @@ def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pyte
     )
     monkeypatch.setattr(mod, "libcalamares", fake_lib)
 
-    # Success case
+    # Success case (stub unshare so test runs without root while verifying mount-isolation flags)
+    unshare = tmp_path / "unshare"
+    unshare.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" != "--mount" ] || [ "$2" != "--propagation" ] || [ "$3" != "slave" ]; then\n'
+        '  echo "unexpected unshare args: $*" >&2\n'
+        "  exit 99\n"
+        "fi\n"
+        "shift 3\n"
+        'exec "$@"\n'
+    )
+    unshare.chmod(0o755)
     pacstrap = tmp_path / "pacstrap"
     pacstrap.write_text(
         "#!/bin/sh\n"
@@ -578,6 +672,8 @@ def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pyte
     assert progress_calls == sorted(progress_calls)
     assert (target_root / "etc" / "pacman.conf").is_file()
     assert (target_root / "etc" / "pacman.d" / "mirrorlist").is_file()
+    assert (target_root / "etc" / "resolv.conf").read_text(encoding="utf-8") == resolv_conf.read_text(encoding="utf-8")
+    assert gs_store["partitions"] == [{"mountPoint": "/", "fs": "btrfs"}, {"mountPoint": "/boot/efi", "fs": "fat32"}]
     assert progress_calls[-1] == 1.0
 
     # Non-zero pacstrap exit returns Calamares error tuple
@@ -709,6 +805,45 @@ def test_postinstall_script_syntax_and_behavior(tmp_path: Path) -> None:
     assert 'NUMBER_LIMIT="10"' in snap_cfg
 
 
+def test_gpu_detection_script_selects_default_driver(tmp_path: Path) -> None:
+    assert GPU_DETECT_SCRIPT.is_file(), f"Missing {GPU_DETECT_SCRIPT}"
+    res = subprocess.run(["bash", "-n", str(GPU_DETECT_SCRIPT)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+    src_conf = (MODULES_DIR / "packagechooser-gpu.conf").read_text(encoding="utf-8")
+
+    def _run_case(devices: list[tuple[str, str]]) -> str:
+        pci_dir = tmp_path / f"pci-{len(devices)}-{devices[0][0] if devices else 'none'}-{devices[0][1] if devices else 'none'}"
+        if pci_dir.exists():
+            shutil.rmtree(pci_dir)
+        pci_dir.mkdir(parents=True)
+        for idx, (vendor, dev_class) in enumerate(devices):
+            dev_dir = pci_dir / f"0000:01:0{idx}.0"
+            dev_dir.mkdir()
+            (dev_dir / "vendor").write_text(f"{vendor}\n", encoding="utf-8")
+            (dev_dir / "class").write_text(f"{dev_class}\n", encoding="utf-8")
+
+        conf_copy = tmp_path / "packagechooser-gpu.conf"
+        conf_copy.write_text(src_conf, encoding="utf-8")
+        env = {
+            **os.environ,
+            "EXDEX_PCI_SYSFS_DIR": str(pci_dir),
+            "EXDEX_GPU_CHOOSER_CONF": str(conf_copy),
+        }
+        run_res = subprocess.run([str(GPU_DETECT_SCRIPT)], env=env, capture_output=True, text=True)
+        assert run_res.returncode == 0, run_res.stdout + run_res.stderr
+        return _load_yaml(conf_copy)["default"]
+
+    # NVIDIA VGA controller -> nvidia-proprietary
+    assert _run_case([("0x10de", "0x030000")]) == "nvidia-proprietary"
+    # NVIDIA 3D controller (Optimus laptop) -> nvidia-proprietary
+    assert _run_case([("0x8086", "0x030000"), ("0x10de", "0x030200")]) == "nvidia-proprietary"
+    # AMD / Intel / NVIDIA HDMI audio-only -> open-source
+    assert _run_case([("0x1002", "0x030000")]) == "open-source"
+    assert _run_case([("0x8086", "0x030000")]) == "open-source"
+    assert _run_case([("0x10de", "0x040300")]) == "open-source"
+
+
 # ---------------------------------------------------------------------------
 # 6. Live ISO integration & test-iso.sh virtual disk support
 # ---------------------------------------------------------------------------
@@ -733,6 +868,18 @@ def test_live_iso_includes_calamares_and_desktop_launchers() -> None:
     profiledef = (ISO_DIR / "profiledef.sh").read_text(encoding="utf-8")
     assert '["/home/exdex/Desktop/exdex-installer.desktop"]="1000:1000:755"' in profiledef
     assert '["/etc/skel/Desktop/exdex-installer.desktop"]="0:0:755"' in profiledef
+
+    gpu_detect_link = (
+        ISO_DIR
+        / "airootfs"
+        / "etc"
+        / "systemd"
+        / "system"
+        / "multi-user.target.wants"
+        / "exdex-calamares-gpu-detect.service"
+    )
+    assert gpu_detect_link.is_symlink(), f"Missing Live ISO symlink {gpu_detect_link}"
+    assert str(gpu_detect_link.readlink()) == "/usr/lib/systemd/system/exdex-calamares-gpu-detect.service"
 
 
 def test_test_iso_disk_and_disk_size_dry_run(tmp_path: Path) -> None:

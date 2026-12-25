@@ -29,6 +29,7 @@ run_in_target() {
 }
 
 # 1. ExdexOS os-release identity + persistent pacman hook
+echo "==> [1/8] Applying ExdexOS branding and system defaults..."
 install -Dm644 "${ASSETS_DIR}/exdex-os-release" "${TARGET_ROOT}/etc/exdex-os-release"
 install -Dm644 "${ASSETS_DIR}/exdex-os-release" "${TARGET_ROOT}/usr/lib/os-release"
 ln -sf ../usr/lib/os-release "${TARGET_ROOT}/etc/os-release"
@@ -86,12 +87,14 @@ if [[ -d "${TARGET_ROOT}/home" ]]; then
 fi
 
 # 5. Offline Flathub remote registration
+echo "==> [5/8] Registering Flathub remote..."
 install -Dm644 "${ASSETS_DIR}/flathub.flatpakrepo" "${TARGET_ROOT}/etc/flatpak/remotes.d/flathub.flatpakrepo"
 if [[ "${SKIP_CHROOT}" != "1" && -x "${TARGET_ROOT}/usr/bin/flatpak" ]]; then
   run_in_target flatpak remote-add --if-not-exists --from flathub /etc/flatpak/remotes.d/flathub.flatpakrepo || true
 fi
 
 # 6. Guarantee both English (en_US.UTF-8) and Turkish (tr_TR.UTF-8) locales are generated
+echo "==> [6/8] Generating EN/TR locales..."
 LOCALE_GEN="${TARGET_ROOT}/etc/locale.gen"
 touch "${LOCALE_GEN}"
 for locale_entry in "en_US.UTF-8 UTF-8" "tr_TR.UTF-8 UTF-8"; do
@@ -104,6 +107,7 @@ done
 run_in_target locale-gen
 
 # 7. Snapper setup (Btrfs root only; safely skipped on ext4)
+echo "==> [7/8] Configuring Snapper..."
 ROOT_FSTYPE="${FSTYPE_OVERRIDE}"
 if [[ -z "${ROOT_FSTYPE}" ]]; then
   ROOT_FSTYPE="$(findmnt -n -o FSTYPE --target "${TARGET_ROOT}" 2>/dev/null || true)"
@@ -112,17 +116,19 @@ fi
 if [[ "${ROOT_FSTYPE}" == "btrfs" ]]; then
   if [[ "${SKIP_CHROOT}" != "1" && -x "${TARGET_ROOT}/usr/bin/snapper" ]]; then
     run_in_target bash -euo pipefail -c '
-      if mountpoint -q /.snapshots; then
-        umount /.snapshots
+      if [[ ! -f /etc/snapper/configs/root ]]; then
+        if mountpoint -q /.snapshots; then
+          umount /.snapshots
+        fi
+        rm -rf /.snapshots
+        snapper --no-dbus -c root create-config /
+        if btrfs subvolume show /.snapshots >/dev/null 2>&1; then
+          btrfs subvolume delete /.snapshots
+        fi
+        mkdir -p /.snapshots
+        mount /.snapshots
+        chmod 750 /.snapshots
       fi
-      rm -rf /.snapshots
-      snapper --no-dbus -c root create-config /
-      if btrfs subvolume show /.snapshots >/dev/null 2>&1; then
-        btrfs subvolume delete /.snapshots
-      fi
-      mkdir -p /.snapshots
-      mount /.snapshots
-      chmod 750 /.snapshots
     '
   fi
 
@@ -152,16 +158,21 @@ else
   fi
 fi
 
-# 8. Optional NVIDIA kernel modesetting in GRUB when nvidia-open-dkms is installed
+# 8. Optional NVIDIA kernel modesetting & power services when NVIDIA DKMS driver is installed
+echo "==> [8/8] Checking optional NVIDIA GRUB and systemd configuration..."
 shopt -s nullglob
-NVIDIA_DB_MATCHES=("${TARGET_ROOT}"/var/lib/pacman/local/nvidia-open-dkms-*)
+NVIDIA_DB_MATCHES=(
+  "${TARGET_ROOT}"/var/lib/pacman/local/nvidia-open-dkms-*
+  "${TARGET_ROOT}"/var/lib/pacman/local/nvidia-dkms-*
+)
 shopt -u nullglob
 
 GRUB_DEFAULT="${TARGET_ROOT}/etc/default/grub"
-if [[ ${#NVIDIA_DB_MATCHES[@]} -gt 0 && -f "${GRUB_DEFAULT}" ]]; then
-  if grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=' "${GRUB_DEFAULT}"; then
-    if ! grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=.*nvidia_drm\.modeset=1' "${GRUB_DEFAULT}"; then
-      python3 - "${GRUB_DEFAULT}" <<'PY'
+if [[ ${#NVIDIA_DB_MATCHES[@]} -gt 0 ]]; then
+  if [[ -f "${GRUB_DEFAULT}" ]]; then
+    if grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=' "${GRUB_DEFAULT}"; then
+      if ! grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=.*nvidia_drm\.modeset=1' "${GRUB_DEFAULT}"; then
+        python3 - "${GRUB_DEFAULT}" <<'PY'
 import pathlib, re, sys
 
 grub_path = pathlib.Path(sys.argv[1])
@@ -182,8 +193,17 @@ new_text = re.sub(
 )
 grub_path.write_text(new_text, encoding="utf-8")
 PY
+      fi
+    else
+      printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet nvidia_drm.modeset=1"\n' >> "${GRUB_DEFAULT}"
     fi
-  else
-    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet nvidia_drm.modeset=1"\n' >> "${GRUB_DEFAULT}"
+  fi
+
+  if [[ "${SKIP_CHROOT}" != "1" ]]; then
+    for nv_svc in nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service; do
+      if [[ -f "${TARGET_ROOT}/usr/lib/systemd/system/${nv_svc}" ]]; then
+        run_in_target systemctl enable "${nv_svc}" || true
+      fi
+    done
   fi
 fi

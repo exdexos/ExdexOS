@@ -1,0 +1,12 @@
+[Unit]
+Description=Detect GPU hardware for ExdexOS Calamares default driver selection
+Before=display-manager.service
+ConditionPathExists=/etc/calamares/modules/packagechooser-gpu.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/exdexos/calamares-detect-gpu.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
