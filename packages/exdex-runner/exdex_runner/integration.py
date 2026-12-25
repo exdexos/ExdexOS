@@ -401,6 +401,7 @@ def detect_capabilities(
         gamescope=shutil.which("gamescope"),
         mangohud=shutil.which("mangohud"),
         bwrap=shutil.which("bwrap"),
+        unshare=shutil.which("unshare"),
         winetricks=shutil.which("winetricks"),
         cabextract=shutil.which("cabextract"),
         proton_paths=proton_dirs,

@@ -123,6 +123,7 @@ class SystemCapabilities:
     gamescope: str | None = None
     mangohud: str | None = None
     bwrap: str | None = None
+    unshare: str | None = None
     winetricks: str | None = None
     cabextract: str | None = None
     proton_paths: list[str] = field(default_factory=list)
@@ -229,10 +230,17 @@ class GlobalSettings:
     default_wine_binary: str | None = None
     default_proton_path: str | None = None
     default_sandbox_enabled: bool = True
+    default_sandbox_profile: str = "standard"  # "off" | "low" | "standard" | "maximum"
     auto_pin_portable_apps: bool = False
     auto_install_deps: str = "ask"  # "ask" | "safe" | "off"
     prefer_bundled_redists: bool = True
     default_use_discrete_gpu: bool = False
+
+    def __post_init__(self) -> None:
+        if self.default_sandbox_profile == "off":
+            self.default_sandbox_enabled = False
+        elif not self.default_sandbox_enabled:
+            self.default_sandbox_profile = "off"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -277,9 +285,27 @@ class AppEntry:
     hdr: bool = False
     sandbox_enabled: bool = True
     sandbox_extra_paths: list[str] = field(default_factory=list)
+    sandbox_config: dict[str, Any] | None = None
     icon_path: str | None = None
     desktop_files: list[str] = field(default_factory=list)
     installed_deps: list[str] = field(default_factory=list)
+
+    def resolved_sandbox_config(self) -> Any:
+        """Return resolved :class:`SandboxConfig`, migrating legacy sandbox fields if needed."""
+        from exdex_runner.sandbox import SandboxConfig, SandboxPathShare, apply_sandbox_profile
+
+        if isinstance(self.sandbox_config, dict):
+            return SandboxConfig.from_dict(self.sandbox_config)
+        if not self.sandbox_enabled:
+            return apply_sandbox_profile("off")
+        cfg = apply_sandbox_profile("standard")
+        if self.sandbox_extra_paths:
+            cfg.shared_paths = [
+                SandboxPathShare(path=p, mode="rw")
+                for p in self.sandbox_extra_paths
+                if p and p.strip()
+            ]
+        return cfg
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
