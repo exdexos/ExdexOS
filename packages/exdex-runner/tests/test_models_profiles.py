@@ -46,6 +46,15 @@ def test_app_entry_and_settings_roundtrip():
     settings = GlobalSettings(auto_install_detected=True, default_sandbox_enabled=False)
     assert GlobalSettings.from_dict(settings.to_dict()) == settings
 
+    # Backward-compatible defaults for auto-deps fields
+    legacy_entry = AppEntry.from_dict(
+        {"id": "old-1", "name": "Old", "source_path": "/tmp/a.exe", "prefix_path": "/tmp/p"}
+    )
+    assert legacy_entry.installed_deps == []
+    legacy_settings = GlobalSettings.from_dict({"language": "en"})
+    assert legacy_settings.auto_install_deps == "ask"
+    assert legacy_settings.prefer_bundled_redists is True
+
 
 def test_apply_gaming_profile_with_and_without_umu():
     entry = AppEntry(

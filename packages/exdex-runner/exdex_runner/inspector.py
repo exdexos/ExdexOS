@@ -264,6 +264,12 @@ def inspect_binary(path: Path | str) -> InspectionResult:
             classification = "application"
             confidence = 0.85
 
+    detected_deps: list[dict] = []
+    if classification in ("application", "ambiguous"):
+        from exdex_runner.deps import scan_binary_dependencies
+
+        detected_deps = [d.to_dict() for d in scan_binary_dependencies(target)]
+
     return InspectionResult(
         is_valid_windows_binary=True,
         file_type="pe_exe",
@@ -274,6 +280,7 @@ def inspect_binary(path: Path | str) -> InspectionResult:
         architecture=arch,
         requires_admin=requires_admin,
         icon_bytes=icon_bytes,
+        detected_deps=detected_deps,
     )
 
 

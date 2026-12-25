@@ -283,6 +283,7 @@ def detect_capabilities(
         mangohud=shutil.which("mangohud"),
         bwrap=shutil.which("bwrap"),
         winetricks=shutil.which("winetricks"),
+        cabextract=shutil.which("cabextract"),
         proton_paths=proton_dirs,
         wine_runtimes=wine_runtimes,
         proton_runtimes=proton_runtimes,

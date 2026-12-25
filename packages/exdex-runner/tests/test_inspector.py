@@ -77,6 +77,7 @@ def test_detects_inno_nsis_and_wix_installers(tmp_path: Path):
     res_inno = inspect_binary(inno)
     assert res_inno.classification == "installer"
     assert res_inno.installer_framework == "Inno Setup"
+    assert res_inno.detected_deps == []
 
     nsis = tmp_path / "tool.exe"
     nsis.write_bytes(_build_minimal_pe(section_name=b".ndata", overlay=b"NullsoftInst"))

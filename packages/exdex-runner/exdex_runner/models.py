@@ -71,6 +71,7 @@ class InspectionResult:
     architecture: str = "unknown"  # "x86" | "x64" | "unknown"
     requires_admin: bool = False
     icon_bytes: bytes | None = None
+    detected_deps: list[dict[str, Any]] = field(default_factory=list)
 
     def to_summary_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +84,7 @@ class InspectionResult:
             "architecture": self.architecture,
             "requires_admin": self.requires_admin,
             "has_icon": self.icon_bytes is not None,
+            "detected_deps": list(self.detected_deps),
         }
 
 
@@ -109,6 +111,7 @@ class SystemCapabilities:
     mangohud: str | None = None
     bwrap: str | None = None
     winetricks: str | None = None
+    cabextract: str | None = None
     proton_paths: list[str] = field(default_factory=list)
     wine_runtimes: list[RuntimeInstallation] = field(default_factory=list)
     proton_runtimes: list[RuntimeInstallation] = field(default_factory=list)
@@ -208,6 +211,8 @@ class GlobalSettings:
     default_proton_path: str | None = None
     default_sandbox_enabled: bool = True
     auto_pin_portable_apps: bool = False
+    auto_install_deps: str = "ask"  # "ask" | "safe" | "off"
+    prefer_bundled_redists: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -252,6 +257,7 @@ class AppEntry:
     sandbox_extra_paths: list[str] = field(default_factory=list)
     icon_path: str | None = None
     desktop_files: list[str] = field(default_factory=list)
+    installed_deps: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
