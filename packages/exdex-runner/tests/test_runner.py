@@ -352,3 +352,138 @@ def test_run_prefix_tool_prefers_sibling_winecfg_and_sets_wine_env(monkeypatch, 
     run_prefix_tool(entry, "winetricks", caps)
     assert captured[0][0] == [str(custom_winecfg)]
     assert captured[1][1]["WINE"] == str(custom_wine)
+
+
+def test_ntsync_proton_wine_on_off_and_vkd3d_warning(tmp_path: Path):
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+    caps_nt = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        proton_paths=["/opt/GE-Proton10"],
+        ntsync_available=True,
+    )
+
+    # Proton with NTSync enabled
+    e_on = AppEntry(id="g1", name="G", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="umu", ntsync=True, sandbox_enabled=False)
+    spec_on = build_launch_spec(e_on, exe, caps_nt)
+    assert spec_on.env["WINENTSYNC"] == "1"
+    assert spec_on.env["PROTON_USE_NTSYNC"] == "1"
+    assert "PROTON_NO_NTSYNC" not in spec_on.env
+
+    # Proton with NTSync explicitly disabled on /dev/ntsync kernel
+    e_off = AppEntry(id="g2", name="G", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="umu", ntsync=False, sandbox_enabled=False)
+    spec_off = build_launch_spec(e_off, exe, caps_nt)
+    assert spec_off.env["WINENTSYNC"] == "0"
+    assert spec_off.env["PROTON_NO_NTSYNC"] == "1"
+    assert "PROTON_USE_NTSYNC" not in spec_off.env
+
+    # Plain Wine with NTSync disabled on /dev/ntsync kernel
+    e_wine_off = AppEntry(id="w1", name="W", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="wine", ntsync=False, sandbox_enabled=False)
+    spec_woff = build_launch_spec(e_wine_off, exe, caps_nt)
+    assert spec_woff.env["WINENTSYNC"] == "0"
+    assert spec_woff.env["WINE_DISABLE_NTSYNC"] == "1"
+
+    # Missing /dev/ntsync + missing vkd3d_dir on plain Wine -> both warn cleanly
+    caps_no_nt = SystemCapabilities(wine="/usr/bin/wine", ntsync_available=False, vkd3d_dir=None)
+    e_warn = AppEntry(id="w2", name="W", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="wine", ntsync=True, vkd3d=True, sandbox_enabled=False)
+    spec_warn = build_launch_spec(e_warn, exe, caps_no_nt)
+    assert any("ntsync" in w.lower() for w in spec_warn.warnings)
+    assert any("vkd3d" in w.lower() for w in spec_warn.warnings)
+
+
+def test_discrete_gpu_nvidia_amd_and_user_override(tmp_path: Path):
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+
+    # NVIDIA PRIME Render Offload
+    caps_nv = SystemCapabilities(
+        wine="/usr/bin/wine",
+        has_discrete_gpu=True,
+        discrete_gpu_vendor="nvidia",
+        discrete_gpu_pci_id="10de:28e0",
+    )
+    e_nv = AppEntry(id="nv", name="NV", source_path=str(exe), prefix_path=str(tmp_path / "p"), use_discrete_gpu=True, sandbox_enabled=False)
+    spec_nv = build_launch_spec(e_nv, exe, caps_nv)
+    assert spec_nv.env["__NV_PRIME_RENDER_OFFLOAD"] == "1"
+    assert spec_nv.env["__GLX_VENDOR_LIBRARY_NAME"] == "nvidia"
+    assert spec_nv.env["__VK_LAYER_NV_optimus"] == "NVIDIA_only"
+    assert spec_nv.env["DRI_PRIME"] == "1"
+
+    # AMD Hybrid Laptop + user env_vars override
+    caps_amd = SystemCapabilities(
+        wine="/usr/bin/wine",
+        has_discrete_gpu=True,
+        discrete_gpu_vendor="amd",
+        discrete_gpu_pci_id="1002:7480",
+    )
+    e_amd = AppEntry(
+        id="amd",
+        name="AMD",
+        source_path=str(exe),
+        prefix_path=str(tmp_path / "p"),
+        use_discrete_gpu=True,
+        env_vars={"DRI_PRIME": "0"},
+        sandbox_enabled=False,
+    )
+    spec_amd = build_launch_spec(e_amd, exe, caps_amd)
+    assert spec_amd.env["MESA_VK_DEVICE_SELECT"] == "1002:7480!"
+    assert spec_amd.env["DRI_PRIME"] == "0"  # user override wins
+
+
+def test_hdr_native_wayland_vs_gamescope_no_wayland_conflict(tmp_path: Path):
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        gamescope="/usr/bin/gamescope",
+        proton_paths=["/opt/GE-Proton10"],
+        wayland_session=True,
+    )
+
+    # Native Wayland HDR (no Gamescope) -> sets PROTON_ENABLE_WAYLAND=1 + PROTON_ENABLE_HDR=1
+    e_wl = AppEntry(id="h1", name="H1", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="umu", hdr=True, gamescope=False, sandbox_enabled=False)
+    spec_wl = build_launch_spec(e_wl, exe, caps)
+    assert spec_wl.env["DXVK_HDR"] == "1"
+    assert spec_wl.env["ENABLE_HDR_WSI"] == "1"
+    assert spec_wl.env["PROTON_ENABLE_HDR"] == "1"
+    assert spec_wl.env["PROTON_ENABLE_WAYLAND"] == "1"
+
+    # Gamescope + HDR -> injects --hdr-enabled once and MUST NOT set PROTON_ENABLE_WAYLAND
+    e_gs = AppEntry(
+        id="h2",
+        name="H2",
+        source_path=str(exe),
+        prefix_path=str(tmp_path / "p"),
+        runner="umu",
+        hdr=True,
+        gamescope=True,
+        gamescope_args=["-f", "-W", "2560", "-H", "1440"],
+        sandbox_enabled=False,
+    )
+    spec_gs = build_launch_spec(e_gs, exe, caps)
+    assert spec_gs.argv.count("--hdr-enabled") == 1
+    assert spec_gs.env["PROTON_ENABLE_HDR"] == "1"
+    assert "PROTON_ENABLE_WAYLAND" not in spec_gs.env
+
+    # Already has --hdr-enabled -> do not duplicate
+    e_gs_dup = AppEntry(
+        id="h3",
+        name="H3",
+        source_path=str(exe),
+        prefix_path=str(tmp_path / "p"),
+        runner="umu",
+        hdr=True,
+        gamescope=True,
+        gamescope_args=["-f", "--hdr-enabled"],
+        sandbox_enabled=False,
+    )
+    spec_dup = build_launch_spec(e_gs_dup, exe, caps)
+    assert spec_dup.argv.count("--hdr-enabled") == 1
+
+    # Pure X11 without Gamescope -> warns
+    caps_x11 = SystemCapabilities(wine="/usr/bin/wine", wayland_session=False)
+    e_x11 = AppEntry(id="h4", name="H4", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="wine", hdr=True, sandbox_enabled=False)
+    spec_x11 = build_launch_spec(e_x11, exe, caps_x11)
+    assert any("hdr" in w.lower() for w in spec_x11.warnings)

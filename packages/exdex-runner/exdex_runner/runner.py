@@ -225,10 +225,35 @@ def build_launch_spec(
 
     env["WINEESYNC"] = "1" if entry.esync else "0"
     env["WINEFSYNC"] = "1" if entry.fsync else "0"
-    if entry.ntsync and capabilities.ntsync_available:
-        env["WINENTSYNC"] = "1"
+    if capabilities.ntsync_available:
+        if entry.ntsync:
+            env["WINENTSYNC"] = "1"
+            env.pop("WINE_DISABLE_NTSYNC", None)
+            if effective_runner == "umu":
+                env["PROTON_USE_NTSYNC"] = "1"
+                env.pop("PROTON_NO_NTSYNC", None)
+        else:
+            env["WINENTSYNC"] = "0"
+            if effective_runner == "umu":
+                env["PROTON_NO_NTSYNC"] = "1"
+                env.pop("PROTON_USE_NTSYNC", None)
+            else:
+                env["WINE_DISABLE_NTSYNC"] = "1"
     else:
         env.pop("WINENTSYNC", None)
+        env.pop("PROTON_USE_NTSYNC", None)
+        env.pop("WINE_DISABLE_NTSYNC", None)
+        env.pop("PROTON_NO_NTSYNC", None)
+        if entry.ntsync:
+            warnings.append(
+                "NTSync enabled but /dev/ntsync is not available on this kernel; skipped."
+            )
+
+    if effective_runner == "wine" and entry.vkd3d and not capabilities.vkd3d_dir:
+        warnings.append(
+            "VKD3D-Proton enabled but no system vkd3d-proton installation was found; "
+            "install vkd3d-proton-bin or switch runner to Proton."
+        )
 
     if effective_runner == "umu":
         umu_bin = capabilities.umu_run or "umu-run"
@@ -295,6 +320,50 @@ def build_launch_spec(
                     "bubblewrap (bwrap) not found; running with isolated HOME only (no mount sandbox)."
                 )
 
+    # Discrete GPU offload (hybrid laptops)
+    if entry.use_discrete_gpu:
+        if capabilities.discrete_gpu_vendor == "nvidia":
+            env["__NV_PRIME_RENDER_OFFLOAD"] = "1"
+            env["__NV_PRIME_RENDER_OFFLOAD_PROVIDER"] = "NVIDIA-G0"
+            env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia"
+            env["__VK_LAYER_NV_optimus"] = "NVIDIA_only"
+            env["DRI_PRIME"] = "1"
+        elif capabilities.discrete_gpu_vendor == "amd":
+            env["DRI_PRIME"] = "1"
+            if capabilities.discrete_gpu_pci_id:
+                env["MESA_VK_DEVICE_SELECT"] = f"{capabilities.discrete_gpu_pci_id}!"
+        else:
+            env["DRI_PRIME"] = "1"
+            if not capabilities.has_discrete_gpu:
+                warnings.append(
+                    "Use discrete GPU enabled but no secondary/discrete GPU was detected; applying DRI_PRIME=1."
+                )
+
+    # HDR support (Gamescope --hdr-enabled vs native KDE Plasma Wayland HDR)
+    gamescope_active = bool(entry.gamescope and capabilities.gamescope)
+    effective_gamescope_args = list(entry.gamescope_args)
+    if entry.hdr:
+        env["DXVK_HDR"] = "1"
+        env["ENABLE_HDR_WSI"] = "1"
+        if gamescope_active:
+            if "--hdr-enabled" not in effective_gamescope_args:
+                effective_gamescope_args.append("--hdr-enabled")
+            if effective_runner == "umu":
+                env["PROTON_ENABLE_HDR"] = "1"
+                env.pop("PROTON_ENABLE_WAYLAND", None)
+        else:
+            if effective_runner == "umu":
+                env["PROTON_ENABLE_WAYLAND"] = "1"
+                env["PROTON_ENABLE_HDR"] = "1"
+            elif capabilities.wayland_session:
+                warnings.append(
+                    "HDR enabled on plain Wine without Gamescope; switch to Proton (umu-run) or enable Gamescope for best HDR support."
+                )
+            if not capabilities.wayland_session:
+                warnings.append(
+                    "HDR enabled without Wayland or Gamescope; HDR requires KDE Plasma Wayland or Gamescope."
+                )
+
     # Apply custom user env vars last so user explicitly wins
     for key, value in entry.env_vars.items():
         if key:
@@ -314,7 +383,7 @@ def build_launch_spec(
             warnings.append("GameMode enabled but gamemoderun binary not found; skipped.")
     if entry.gamescope:
         if capabilities.gamescope:
-            argv = [capabilities.gamescope, *entry.gamescope_args, "--", *argv]
+            argv = [capabilities.gamescope, *effective_gamescope_args, "--", *argv]
         else:
             warnings.append("Gamescope enabled but gamescope binary not found; skipped.")
 
