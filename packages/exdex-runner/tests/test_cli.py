@@ -273,3 +273,105 @@ def test_cli_version_outputs_1_0_0(capsys):
         main_run(["--version"])
     assert exc.value.code == 0
     assert "1.0.0" in capsys.readouterr().out
+
+
+def test_cli_deps_scan_and_install_deps(monkeypatch, capsys, tmp_path: Path):
+    from exdex_runner.deps import DependencyInstallResult, DetectedDependency
+
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    exe = tmp_path / "Game.exe"
+    exe.write_bytes(_build_minimal_pe())
+    pfx = paths.prefixes_dir / "game-1"
+    pfx.mkdir(parents=True)
+    reg.upsert_app(AppEntry(id="game-1", name="Game", source_path=str(exe), prefix_path=str(pfx)))
+
+    monkeypatch.setattr(
+        "exdex_runner.cli.scan_binary_dependencies",
+        lambda path, **kw: [
+            DetectedDependency("vcrun2022", "Visual C++ 2015-2022", "vcrun2022", "safe", "vcredist", "pe_import", "vcruntime140.dll")
+        ],
+    )
+    monkeypatch.setattr(
+        "exdex_runner.cli.detect_capabilities",
+        lambda: SystemCapabilities(wine="/usr/bin/wine", winetricks="/usr/bin/winetricks"),
+    )
+
+    rc_scan = main_run(["--deps-scan", "game-1"])
+    assert rc_scan == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["app_id"] == "game-1"
+    assert payload["dependencies"][0]["spec_id"] == "vcrun2022"
+
+    def fake_install_deps(deps, entry, paths, capabilities, prefer_bundled=True, **kw):
+        from dataclasses import replace
+
+        updated = replace(entry, installed_deps=[*entry.installed_deps, *(d.spec_id for d in deps)])
+        return updated, [DependencyInstallResult(d.spec_id, True, "winetricks", 0) for d in deps]
+
+    monkeypatch.setattr("exdex_runner.cli.install_dependencies", fake_install_deps)
+
+    rc_inst = main_run(["--install-deps", "game-1", "--verbs", "vcrun2022"])
+    assert rc_inst == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "vcrun2022" in out["installed"]
+    assert "vcrun2022" in reg.get_app("game-1").installed_deps
+
+
+def test_post_install_auto_safe_scans_installed_target_not_installer(monkeypatch, tmp_path: Path):
+    from exdex_runner.deps import DependencyInstallResult, DetectedDependency
+
+    paths = _env_paths(monkeypatch, tmp_path)
+    reg = AppRegistry(paths)
+    reg.save_settings(GlobalSettings(auto_install_deps="safe"))
+
+    setup = tmp_path / "GameSetup.exe"
+    setup.write_bytes(_build_minimal_pe(overlay=b"Inno Setup Setup Data"))
+
+    scanned_paths: list[Path] = []
+    installed_verbs: list[str] = []
+
+    def fake_launch(entry, target, p, c, wait=False, is_msi=False):
+        pfx = Path(entry.prefix_path)
+        installed_exe = pfx / "drive_c" / "Program Files" / "MyGame" / "MyGame.exe"
+        installed_exe.parent.mkdir(parents=True, exist_ok=True)
+        installed_exe.write_bytes(_build_minimal_pe())
+        sm = pfx / "drive_c" / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        sm.mkdir(parents=True, exist_ok=True)
+        (sm / "MyGame.lnk").write_bytes(_build_lnk(r"C:\Program Files\MyGame\MyGame.exe"))
+        return 0
+
+    def fake_scan(path, **kw):
+        scanned_paths.append(Path(path))
+        return [
+            DetectedDependency("vcrun2022", "Visual C++ 2015-2022", "vcrun2022", "safe", "vcredist", "pe_import", "vcruntime140.dll")
+        ]
+
+    def fake_install_deps(deps, entry, paths, capabilities, prefer_bundled=True, **kw):
+        from dataclasses import replace
+
+        installed_verbs.extend(d.spec_id for d in deps)
+        updated = replace(entry, installed_deps=[*entry.installed_deps, *(d.spec_id for d in deps)])
+        return updated, [DependencyInstallResult(d.spec_id, True, "winetricks", 0) for d in deps]
+
+    monkeypatch.setattr("exdex_runner.cli.launch_app", fake_launch)
+    monkeypatch.setattr("exdex_runner.cli.scan_binary_dependencies", fake_scan)
+    monkeypatch.setattr("exdex_runner.cli.install_dependencies", fake_install_deps)
+    monkeypatch.setattr("exdex_runner.menu_sync.refresh_desktop_caches", lambda *a, **kw: None)
+
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="installer",
+        installer_framework="Inno Setup",
+        app_name="MyGame",
+        architecture="x64",
+    )
+    decision = PromptDecision(action="install", app_name="MyGame", profile="desktop", add_to_menu=True)
+    entry = execute_install_flow(
+        setup, decision, inspection, paths, reg, SystemCapabilities(wine="/usr/bin/wine", winetricks="/usr/bin/winetricks")
+    )
+    assert len(scanned_paths) == 1
+    assert scanned_paths[0].name == "MyGame.exe"
+    assert installed_verbs == ["vcrun2022"]
+    assert "vcrun2022" in entry.installed_deps

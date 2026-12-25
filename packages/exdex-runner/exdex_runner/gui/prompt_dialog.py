@@ -51,6 +51,7 @@ class PromptDecision:
     runner: str | None = None
     wine_binary: str | None = None
     proton_path: str | None = None
+    install_detected_deps: bool = False
 
 
 class PromptDialog(QDialog):

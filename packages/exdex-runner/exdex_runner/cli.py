@@ -11,6 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from exdex_runner import __version__
+from exdex_runner.deps import (
+    DEPENDENCY_CATALOG,
+    DetectedDependency,
+    analyze_app_log,
+    install_dependencies,
+    merge_and_resolve_dependencies,
+    resolve_dependency_statuses,
+    scan_binary_dependencies,
+)
 from exdex_runner.gui.prompt_dialog import PromptDecision
 from exdex_runner.i18n import set_language, t
 from exdex_runner.inspector import inspect_binary, save_icon_png
@@ -243,6 +252,67 @@ def execute_install_flow(
         return entry
 
     registry.upsert_app(entry)
+
+    # Post-install dependency detection on the resolved installed executable (not installer wrapper)
+    if settings.auto_install_deps != "off" and entry.source_path and Path(entry.source_path).is_file():
+        entry = _handle_post_install_deps(
+            entry=entry,
+            paths=paths,
+            registry=registry,
+            capabilities=capabilities,
+            settings=settings,
+            interactive=interactive,
+            parent=parent,
+        )
+
+    return entry
+
+
+def _handle_post_install_deps(
+    entry: AppEntry,
+    paths: ExdexPaths,
+    registry: AppRegistry,
+    capabilities: SystemCapabilities,
+    settings: Any,
+    interactive: bool = False,
+    parent: Any = None,
+) -> AppEntry:
+    effective_runner = "wine" if (entry.runner == "umu" and not capabilities.umu_run) else entry.runner
+    arch = "x86" if entry.wine_arch == "win32" else "x64"
+    static_deps = scan_binary_dependencies(Path(entry.source_path), arch=arch)
+    if not static_deps:
+        return entry
+    resolved = resolve_dependency_statuses(static_deps, entry, effective_runner)
+    safe_missing = [d for d in resolved if d.status == "missing" and d.tier == "safe"]
+    any_missing = [d for d in resolved if d.status == "missing"]
+
+    if settings.auto_install_deps == "safe" and safe_missing:
+        updated, _results = install_dependencies(
+            deps=safe_missing,
+            entry=entry,
+            paths=paths,
+            capabilities=capabilities,
+            prefer_bundled=settings.prefer_bundled_redists,
+        )
+        registry.upsert_app(updated)
+        return updated
+
+    if settings.auto_install_deps == "ask" and interactive and any_missing:
+        from exdex_runner.gui.deps_dialog import DependenciesDialog
+
+        _ensure_qapp()
+        dlg = DependenciesDialog(
+            entry=entry,
+            detected_deps=resolved,
+            paths=paths,
+            registry=registry,
+            capabilities=capabilities,
+            settings=settings,
+            parent=parent,
+        )
+        dlg.exec()
+        return registry.get_app(entry.id) or entry
+
     return entry
 
 
@@ -286,6 +356,26 @@ def execute_prompt_decision(
             )
             # Only launch immediately when execute_install_flow copied a portable app without executing it
             if not already_executed:
+                if decision.install_detected_deps:
+                    effective_runner = (
+                        "wine" if (entry.runner == "umu" and not capabilities.umu_run) else entry.runner
+                    )
+                    arch = "x86" if entry.wine_arch == "win32" else "x64"
+                    detected = resolve_dependency_statuses(
+                        scan_binary_dependencies(Path(entry.source_path), arch=arch),
+                        entry,
+                        effective_runner,
+                    )
+                    safe_missing = [d for d in detected if d.status == "missing" and d.tier == "safe"]
+                    if safe_missing:
+                        entry, _ = install_dependencies(
+                            deps=safe_missing,
+                            entry=entry,
+                            paths=paths,
+                            capabilities=capabilities,
+                            prefer_bundled=settings.prefer_bundled_redists,
+                        )
+                        registry.upsert_app(entry)
                 launch_app(
                     entry, Path(entry.source_path), paths, capabilities, wait=False, is_msi=is_msi
                 )
@@ -329,6 +419,135 @@ def execute_prompt_decision(
     return 0
 
 
+def _run_deps_scan(
+    target_arg: str,
+    paths: ExdexPaths,
+    registry: AppRegistry,
+    capabilities: SystemCapabilities,
+) -> int:
+    entry = registry.get_app(target_arg)
+    if entry is not None:
+        effective_runner = "wine" if (entry.runner == "umu" and not capabilities.umu_run) else entry.runner
+        arch = "x86" if entry.wine_arch == "win32" else "x64"
+        static_deps = (
+            scan_binary_dependencies(Path(entry.source_path), arch=arch)
+            if entry.source_path and Path(entry.source_path).is_file()
+            else []
+        )
+        log_deps = analyze_app_log(paths.logs_dir / f"{entry.id}.log")
+        resolved = merge_and_resolve_dependencies(static_deps, log_deps, entry, effective_runner)
+        print(
+            json.dumps(
+                {
+                    "app_id": entry.id,
+                    "source_path": entry.source_path,
+                    "dependencies": [d.to_dict() for d in resolved],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    file_path = Path(target_arg).expanduser().resolve()
+    if not file_path.is_file():
+        print(f"exdex-run: target not found: {target_arg}", file=sys.stderr)
+        return 1
+    deps = scan_binary_dependencies(file_path)
+    print(
+        json.dumps(
+            {
+                "file": str(file_path),
+                "dependencies": [d.to_dict() for d in deps],
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _run_install_deps(
+    app_id: str,
+    verbs_arg: str | None,
+    paths: ExdexPaths,
+    registry: AppRegistry,
+    capabilities: SystemCapabilities,
+    prefer_bundled: bool = True,
+) -> int:
+    entry = registry.get_app(app_id)
+    if entry is None:
+        print(f"exdex-run: unknown app-id: {app_id}", file=sys.stderr)
+        return 1
+
+    to_install: list[DetectedDependency] = []
+    if verbs_arg:
+        for raw in verbs_arg.split(","):
+            verb = raw.strip().lower()
+            if not verb:
+                continue
+            spec = DEPENDENCY_CATALOG.get(verb)
+            if spec is not None:
+                to_install.append(
+                    DetectedDependency(
+                        spec_id=spec.id,
+                        name=spec.name,
+                        winetricks_verb=spec.winetricks_verb,
+                        tier=spec.tier,
+                        category=spec.category,
+                        source="cli",
+                        evidence=f"--verbs {verb}",
+                        status="missing",
+                        recommended_toggle=spec.recommended_toggle,
+                    )
+                )
+            else:
+                print(f"exdex-run: unknown dependency verb: {verb}", file=sys.stderr)
+                return 1
+    else:
+        effective_runner = "wine" if (entry.runner == "umu" and not capabilities.umu_run) else entry.runner
+        arch = "x86" if entry.wine_arch == "win32" else "x64"
+        static_deps = (
+            scan_binary_dependencies(Path(entry.source_path), arch=arch)
+            if entry.source_path and Path(entry.source_path).is_file()
+            else []
+        )
+        log_deps = analyze_app_log(paths.logs_dir / f"{entry.id}.log")
+        resolved = merge_and_resolve_dependencies(static_deps, log_deps, entry, effective_runner)
+        to_install = [d for d in resolved if d.status == "missing" and d.tier == "safe"]
+
+    if not to_install:
+        print(json.dumps({"app_id": entry.id, "installed": [], "results": []}, indent=2))
+        return 0
+
+    updated, results = install_dependencies(
+        deps=to_install,
+        entry=entry,
+        paths=paths,
+        capabilities=capabilities,
+        prefer_bundled=prefer_bundled,
+    )
+    registry.upsert_app(updated)
+    print(
+        json.dumps(
+            {
+                "app_id": updated.id,
+                "installed": updated.installed_deps,
+                "results": [
+                    {
+                        "spec_id": r.spec_id,
+                        "success": r.success,
+                        "method": r.method,
+                        "returncode": r.returncode,
+                        "error": r.error,
+                    }
+                    for r in results
+                ],
+            },
+            indent=2,
+        )
+    )
+    return 0 if all(r.success for r in results) else 1
+
+
 def _build_run_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="exdex-run",
@@ -345,6 +564,25 @@ def _build_run_parser() -> argparse.ArgumentParser:
         "--inspect",
         metavar="FILE",
         help="Inspect a Windows binary and print detection results as JSON",
+    )
+    parser.add_argument(
+        "--deps-scan",
+        metavar="TARGET",
+        help="Scan a Windows binary or registered app-id for runtime dependencies as JSON",
+    )
+    parser.add_argument(
+        "--install-deps",
+        metavar="APP_ID",
+        help="Install detected or specified runtime dependencies into a registered app's prefix",
+    )
+    parser.add_argument(
+        "--verbs",
+        help="Comma-separated dependency IDs/winetricks verbs for --install-deps",
+    )
+    parser.add_argument(
+        "--auto-safe",
+        action="store_true",
+        help="Install all missing safe dependencies when used with --install-deps",
     )
     parser.add_argument(
         "--register-mime",
@@ -388,6 +626,19 @@ def main_run(argv: list[str] | None = None) -> int:
     settings = registry.load_settings()
     set_language(settings.language)
     capabilities = detect_capabilities()
+
+    if args.deps_scan:
+        return _run_deps_scan(args.deps_scan, paths, registry, capabilities)
+
+    if args.install_deps:
+        return _run_install_deps(
+            app_id=args.install_deps,
+            verbs_arg=args.verbs,
+            paths=paths,
+            registry=registry,
+            capabilities=capabilities,
+            prefer_bundled=settings.prefer_bundled_redists,
+        )
 
     # Direct fast-launch by --app-id (used by KDE .desktop search menu shortcuts)
     if args.app_id:
