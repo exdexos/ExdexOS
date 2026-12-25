@@ -10,11 +10,14 @@ A lightweight, high-performance **Arch Linux–based** distribution built for ea
 ExdexOS officially ships with **English (`en`)** and **Turkish (`tr`)** as its primary languages. ExdexOS GUI tools auto-detect the system locale (`LANG` / `LC_ALL`), support instant live switching in **Global Preferences**, and ship bilingual `.desktop` metadata.
 
 ## Current Status
-- **Track A (`packages/exdex-runner/`) — v1.0.0 Released (72/72 tests passing):**
+- **Track A (`packages/exdex-runner/`) — v1.0.0+ (100/100 tests passing; 140/140 total repo tests):**
   - Two-click `.exe`/`.msi` MIME handler (`exdex-run`) and PySide6 Qt 6 App Manager (`exdex-manager`).
   - Named Wine & Proton discovery (`wine --version`, `compatibilitytool.vdf`, Steam/Flatpak/secondary Steam libraries, Lutris, Heroic, Bottles, `/opt`) with quick selection in the double-click prompt, App Manager, Settings, and Global Preferences.
   - Full **English & Turkish** UI localization with live switching and bilingual `.desktop` entries.
-  - PE/MSI installer detection (MSI, Inno Setup, NSIS, WiX, InstallShield, Squirrel, SFX), icon extraction, isolated per-app prefixes, dual-runner (`wine` + `umu-run`/Proton), `bwrap` sandboxing, ephemeral standalone runs, existing-prefix installs, KDE/GNOME search menu sync, Linux Desktop shortcut mirroring, and production-ready Arch `PKGBUILD` + `exdex-runner.install`.
+  - PE/MSI installer detection (MSI, Inno Setup, NSIS, WiX, InstallShield, Squirrel, SFX), icon extraction, isolated per-app prefixes, dual-runner (`wine` + `umu-run`/Proton), ephemeral standalone runs, existing-prefix installs, KDE/GNOME search menu sync, Linux Desktop shortcut mirroring, and production-ready Arch `PKGBUILD` + `exdex-runner.install`.
+  - **Automatic dependency detection & installation:** 3-layer static PE/CLR/manifest/`.runtimeconfig.json`/sibling DLL/bundled-redist scanner, Wine launch-log error diagnosis, unattended `winetricks -q` + offline bundled installer support, CLI (`--deps-scan`, `--install-deps`), and bilingual `DependenciesDialog`.
+  - **Game-focused settings:** Hardened **NTSync** (`PROTON_USE_NTSYNC`/`PROTON_NO_NTSYNC`, `WINE_DISABLE_NTSYNC`, ISO `ntsync.conf` autoload), **VKD3D-Proton** (DX12), pure-Python hybrid-laptop **Discrete GPU** offload (NVIDIA PRIME / AMD `MESA_VK_DEVICE_SELECT`), and dual-path **HDR** support (native KDE Plasma 6 Wayland vs. Gamescope `--hdr-enabled`).
+  - **Flatseal-style Sandbox & Lockdown:** 4 ready-made profiles (`Off`, `Low`, `Standard`, `Maximum`) + `Custom`, `Z:` drive removal (`C:\...` path launching & read-only `ExdexStage`), network kill switch (`--unshare-net` / `unshare --net`), minimal `/dev` with full GPU passthrough, private `/tmp`, namespace/capability isolation, customized `pressure-vessel` (`PRESSURE_VESSEL_SHARE_HOME=0`, `PRESSURE_VESSEL_SHARE_PID=0`, RO/RW shares), optional `pressure-vessel` bypass into ExdexOS `bwrap`, and per-folder RO/RW shares.
 - **Track B (`iso/` — Minimal KDE Plasma + `linux-zen` `archiso`):**
   - **Milestone 1 (Live ISO) Verified & Booted (19/19 ISO profile & script tests; 91/91 total tests passing):** Pure-Arch `archiso` v92 profile (`bios.syslinux` + `uefi.grub`), `linux-zen`, Minimal KDE Plasma 6 (Wayland) with SDDM auto-login (`exdex`), official Brave package (`packages/brave-bin/`), ExdexOS branding (logo, banner, `kcm-about-distrorc`, Syslinux splash, and `fastfetch` config), open-source 64-bit/32-bit Mesa/Vulkan + Nouveau, EN/TR precompiled locales & US/Turkish Q keyboard switcher, preinstalled `exdex-runner` v1.0.0 + Wine/`umu-launcher`/gaming stack, `zram-generator`, `scripts/build-iso.sh`, and `scripts/test-iso.sh` (QEMU/KVM).
   - **Milestone 2 (Part 1 — `[exdexos]` CI & Pacman Repo):** GitHub Actions PR test suite (`.github/workflows/ci.yml`) and automated `[exdexos]` pacman repository publisher (`.github/workflows/build-repo.yml` -> `repo-x86_64` GitHub Release), wired into live `/etc/pacman.conf` (unsigned during v0.1; see **GPG Signing Roadmap** below).
@@ -69,8 +72,10 @@ QT_QPA_PLATFORM=offscreen .venv/bin/pytest -v
 .venv/bin/exdex-run --version
 .venv/bin/exdex-manager
 
-# Inspect or run/install a Windows .exe/.msi
+# Inspect, scan dependencies, or run/install a Windows .exe/.msi
 .venv/bin/exdex-run --inspect /path/to/setup.exe
+.venv/bin/exdex-run --deps-scan /path/to/app.exe
+.venv/bin/exdex-run --install-deps <app-id> --auto-safe
 .venv/bin/exdex-run /path/to/setup.exe
 ```
 
