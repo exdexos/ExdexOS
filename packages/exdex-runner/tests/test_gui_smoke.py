@@ -361,3 +361,61 @@ def test_manager_window_displays_runtime_names_and_quick_switches(qapp, tmp_path
     assert saved.proton_path == "/opt/Proton - Experimental"
     assert "Proton - Experimental [Steam]" in win.meta_label.text()
     win.close()
+
+
+def test_dependencies_dialog_prechecks_safe_and_warns_without_winetricks(qapp, tmp_path: Path):
+    from exdex_runner.deps import DetectedDependency
+    from exdex_runner.gui.deps_dialog import DependenciesDialog
+
+    paths = ExdexPaths.from_env(
+        {
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    reg = AppRegistry(paths)
+    entry = AppEntry(id="g-1", name="Game", source_path="/tmp/g.exe", prefix_path=str(paths.prefixes_dir / "g-1"))
+    deps = [
+        DetectedDependency("vcrun2022", "Visual C++ 2015-2022", "vcrun2022", "safe", "vcredist", "pe_import", "vcruntime140.dll", status="missing"),
+        DetectedDependency("dotnetdesktop8", ".NET Desktop Runtime 8", "dotnetdesktop8", "heavy", "dotnet", "runtimeconfig", "net8.0", status="missing"),
+        DetectedDependency("dxvk_hint", "DXVK", None, "advisory", "graphics_toggle", "pe_import", "d3d11.dll", status="advisory", recommended_toggle="dxvk"),
+    ]
+
+    caps_ok = SystemCapabilities(wine="/usr/bin/wine", winetricks="/usr/bin/winetricks", cabextract="/usr/bin/cabextract")
+    dlg = DependenciesDialog(entry, deps, paths, reg, caps_ok, GlobalSettings())
+    selected_ids = [d.spec_id for d in dlg.selected_dependencies()]
+    assert selected_ids == ["vcrun2022"]
+    assert dlg.warning_label.isHidden() is True
+    dlg.close()
+
+    # Without winetricks -> warning shown, winetricks-only rows disabled, graphics toggle still enabled
+    caps_no_wt = SystemCapabilities(wine="/usr/bin/wine", winetricks=None)
+    dlg2 = DependenciesDialog(entry, deps, paths, reg, caps_no_wt, GlobalSettings())
+    assert dlg2.warning_label.isHidden() is False
+    assert dlg2.selected_dependencies() == []
+    dlg2.close()
+
+
+def test_prompt_and_preferences_auto_deps_controls(qapp, tmp_path: Path):
+    caps = SystemCapabilities(wine="/usr/bin/wine", winetricks="/usr/bin/winetricks")
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="application",
+        app_name="Tool",
+        architecture="x64",
+        detected_deps=[
+            {"spec_id": "vcrun2022", "name": "Visual C++ 2015-2022", "tier": "safe", "status": "missing"}
+        ],
+    )
+    prompt = PromptDialog(inspection, tmp_path / "tool.exe", [], GlobalSettings(auto_install_deps="ask"), caps)
+    assert prompt.install_deps_check.isHidden() is False
+    assert prompt.install_deps_check.isChecked() is True
+    prompt.close()
+
+    prefs = PreferencesDialog(GlobalSettings(auto_install_deps="safe", prefer_bundled_redists=False), caps)
+    updated = prefs.updated_settings()
+    assert updated.auto_install_deps == "safe"
+    assert updated.prefer_bundled_redists is False
+    prefs.close()

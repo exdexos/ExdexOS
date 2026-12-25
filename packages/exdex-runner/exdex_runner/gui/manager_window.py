@@ -30,7 +30,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from exdex_runner.deps import (
+    analyze_app_log,
+    merge_and_resolve_dependencies,
+    scan_binary_dependencies,
+)
 from exdex_runner.gui import confirm_proton_download
+from exdex_runner.gui.deps_dialog import DependenciesDialog
 from exdex_runner.gui.preferences_dialog import PreferencesDialog
 from exdex_runner.gui.prompt_dialog import PromptDialog
 from exdex_runner.gui.runtime_widgets import (
@@ -171,6 +177,8 @@ class ManagerWindow(QMainWindow):
         btn_row_2 = QHBoxLayout()
         self.open_prefix_btn = QPushButton("", right)
         self.open_prefix_btn.clicked.connect(self._on_open_prefix)
+        self.deps_btn = QPushButton("", right)
+        self.deps_btn.clicked.connect(self._on_dependencies)
         self.view_log_btn = QPushButton("", right)
         self.view_log_btn.clicked.connect(self._on_view_log)
         self.rescan_btn = QPushButton("", right)
@@ -178,6 +186,7 @@ class ManagerWindow(QMainWindow):
         self.uninstall_btn = QPushButton("", right)
         self.uninstall_btn.clicked.connect(self._on_uninstall)
         btn_row_2.addWidget(self.open_prefix_btn)
+        btn_row_2.addWidget(self.deps_btn)
         btn_row_2.addWidget(self.view_log_btn)
         btn_row_2.addWidget(self.rescan_btn)
         btn_row_2.addWidget(self.uninstall_btn)
@@ -211,6 +220,7 @@ class ManagerWindow(QMainWindow):
         self.settings_btn.setText(t("manager.settings"))
         self.run_in_prefix_btn.setText(t("manager.run_in_prefix"))
         self.open_prefix_btn.setText(t("manager.open_prefix"))
+        self.deps_btn.setText(t("manager.dependencies"))
         self.view_log_btn.setText(t("manager.view_log"))
         self.rescan_btn.setText(t("manager.rescan_shortcuts"))
         self.uninstall_btn.setText(t("manager.uninstall"))
@@ -305,6 +315,7 @@ class ManagerWindow(QMainWindow):
             self.settings_btn,
             self.run_in_prefix_btn,
             self.open_prefix_btn,
+            self.deps_btn,
             self.view_log_btn,
             self.rescan_btn,
             self.uninstall_btn,
@@ -314,10 +325,17 @@ class ManagerWindow(QMainWindow):
         if app is None:
             self.title_label.setText(f"<b>{html.escape(t('manager.no_app_selected'))}</b>")
             self.meta_label.setText(t("manager.no_app_hint"))
+            self.deps_btn.setText(t("manager.dependencies"))
             self.quick_runtime_combo.blockSignals(True)
             self.quick_runtime_combo.clear()
             self.quick_runtime_combo.blockSignals(False)
             return
+
+        log_issues = analyze_app_log(self.paths.logs_dir / f"{app.id}.log")
+        if log_issues:
+            self.deps_btn.setText(t("manager.dependencies_issues", count=len(log_issues)))
+        else:
+            self.deps_btn.setText(t("manager.dependencies"))
 
         runner_kind = "Proton" if app.runner == "umu" else "Wine"
         runtime_desc = self.capabilities.describe_runtime(
@@ -527,6 +545,32 @@ class ManagerWindow(QMainWindow):
         app = self._selected_app()
         if app:
             QDesktopServices.openUrl(QUrl.fromLocalFile(app.prefix_path))
+
+    def _on_dependencies(self) -> None:
+        app = self._selected_app()
+        if app is None:
+            return
+        effective_runner = "wine" if (app.runner == "umu" and not self.capabilities.umu_run) else app.runner
+        arch = "x86" if app.wine_arch == "win32" else "x64"
+        static_deps = (
+            scan_binary_dependencies(Path(app.source_path), arch=arch)
+            if app.source_path and Path(app.source_path).is_file()
+            else []
+        )
+        log_deps = analyze_app_log(self.paths.logs_dir / f"{app.id}.log")
+        resolved = merge_and_resolve_dependencies(static_deps, log_deps, app, effective_runner)
+        settings = self.registry.load_settings()
+        dlg = DependenciesDialog(
+            entry=app,
+            detected_deps=resolved,
+            paths=self.paths,
+            registry=self.registry,
+            capabilities=self.capabilities,
+            settings=settings,
+            parent=self,
+        )
+        dlg.exec()
+        self.reload_apps()
 
     def _on_view_log(self) -> None:
         app = self._selected_app()

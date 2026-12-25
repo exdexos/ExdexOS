@@ -148,6 +148,24 @@ class PromptDialog(QDialog):
         self.auto_install_check.setVisible(inspection.classification == "installer")
         root.addWidget(self.auto_install_check)
 
+        safe_missing_names = [
+            str(d.get("name", d.get("spec_id", "")))
+            for d in inspection.detected_deps
+            if d.get("status") == "missing" and d.get("tier") == "safe"
+        ]
+        self.install_deps_check = QCheckBox(
+            t("prompt.install_deps", deps=", ".join(safe_missing_names[:3])),
+            self,
+        )
+        can_auto_deps = bool(safe_missing_names) and inspection.classification != "installer"
+        self.install_deps_check.setVisible(can_auto_deps)
+        self.install_deps_check.setChecked(
+            can_auto_deps
+            and settings.auto_install_deps != "off"
+            and bool(capabilities.winetricks)
+        )
+        root.addWidget(self.install_deps_check)
+
         # Action buttons
         btn_row = QHBoxLayout()
         self.configure_btn = QPushButton(t("prompt.configure"), self)
@@ -274,4 +292,5 @@ class PromptDialog(QDialog):
             runner=runner,
             wine_binary=wine_bin,
             proton_path=proton_path,
+            install_detected_deps=self.install_deps_check.isVisible() and self.install_deps_check.isChecked(),
         )

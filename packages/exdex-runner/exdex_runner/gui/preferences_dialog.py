@@ -50,6 +50,17 @@ class PreferencesDialog(QDialog):
         self.sandbox_check = QCheckBox(t("prefs.sandbox"), self)
         self.sandbox_check.setChecked(settings.default_sandbox_enabled)
 
+        self.auto_deps_combo = QComboBox(self)
+        self.auto_deps_combo.addItem(t("prefs.auto_deps_ask"), "ask")
+        self.auto_deps_combo.addItem(t("prefs.auto_deps_safe"), "safe")
+        self.auto_deps_combo.addItem(t("prefs.auto_deps_off"), "off")
+        deps_idx = self.auto_deps_combo.findData(settings.auto_install_deps)
+        if deps_idx >= 0:
+            self.auto_deps_combo.setCurrentIndex(deps_idx)
+
+        self.prefer_bundled_check = QCheckBox(t("prefs.prefer_bundled"), self)
+        self.prefer_bundled_check.setChecked(settings.prefer_bundled_redists)
+
         self.desktop_runner_combo = QComboBox(self)
         self.desktop_runner_combo.addItem(t("prefs.wine_recommended"), "wine")
         self.desktop_runner_combo.addItem(t("prefs.proton_umu"), "umu")
@@ -92,6 +103,8 @@ class PreferencesDialog(QDialog):
         form.addRow(self.auto_install_check)
         form.addRow(self.auto_pin_check)
         form.addRow(self.sandbox_check)
+        form.addRow(t("prefs.auto_deps"), self.auto_deps_combo)
+        form.addRow(self.prefer_bundled_check)
         form.addRow(t("prefs.desktop_runner"), self.desktop_runner_combo)
         form.addRow(t("prefs.game_runner"), self.game_runner_combo)
         form.addRow(t("prefs.default_wine"), self.wine_selector)
@@ -122,4 +135,6 @@ class PreferencesDialog(QDialog):
             default_proton_path=self.proton_selector.selected_path(),
             default_sandbox_enabled=self.sandbox_check.isChecked(),
             auto_pin_portable_apps=self.auto_pin_check.isChecked(),
+            auto_install_deps=self.auto_deps_combo.currentData() or "ask",
+            prefer_bundled_redists=self.prefer_bundled_check.isChecked(),
         )

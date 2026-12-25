@@ -30,6 +30,8 @@ optdepends=(
   'gamescope: Micro-compositor upscaling and frame limiting'
   'mangohud: In-game performance overlay'
   'winetricks: Install additional Windows runtime DLLs/components'
+  'cabextract: Extract Microsoft cabinet archives for automatic dependency installation'
+  'unzip: Extract zipped redistributables for winetricks'
   'dxvk-bin: DirectX 9/10/11 Vulkan translation for plain Wine prefixes'
   'vkd3d-proton-bin: DirectX 12 Vulkan translation for plain Wine prefixes'
 )

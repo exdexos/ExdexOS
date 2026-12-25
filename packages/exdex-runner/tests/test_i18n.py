@@ -120,6 +120,7 @@ def test_turkish_gui_dialogs_and_live_manager_retranslation(qapp, tmp_path: Path
     win.reload_apps()
     assert win.windowTitle() == "ExdexOS Uygulama Yöneticisi"
     assert win.launch_btn.text() == "Başlat"
+    assert win.deps_btn.text() == "Bağımlılıklar..."
     assert win.uninstall_btn.text() == "Kaldır"
     assert "Masaüstü" in win.app_list.item(0).text()
     assert "Çalıştırıcı:" in win.meta_label.text()
