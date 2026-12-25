@@ -47,8 +47,12 @@ class PreferencesDialog(QDialog):
         self.auto_pin_check = QCheckBox(t("prefs.auto_pin"), self)
         self.auto_pin_check.setChecked(settings.auto_pin_portable_apps)
 
-        self.sandbox_check = QCheckBox(t("prefs.sandbox"), self)
-        self.sandbox_check.setChecked(settings.default_sandbox_enabled)
+        self.sandbox_profile_combo = QComboBox(self)
+        for prof in ("off", "low", "standard", "maximum"):
+            self.sandbox_profile_combo.addItem(t(f"sandbox.profile_{prof}"), prof)
+        sb_idx = self.sandbox_profile_combo.findData(settings.default_sandbox_profile)
+        if sb_idx >= 0:
+            self.sandbox_profile_combo.setCurrentIndex(sb_idx)
 
         self.auto_deps_combo = QComboBox(self)
         self.auto_deps_combo.addItem(t("prefs.auto_deps_ask"), "ask")
@@ -108,7 +112,7 @@ class PreferencesDialog(QDialog):
         form.addRow(t("prefs.language"), self.language_combo)
         form.addRow(self.auto_install_check)
         form.addRow(self.auto_pin_check)
-        form.addRow(self.sandbox_check)
+        form.addRow(t("prefs.default_sandbox_profile"), self.sandbox_profile_combo)
         form.addRow(t("prefs.auto_deps"), self.auto_deps_combo)
         form.addRow(self.prefer_bundled_check)
         form.addRow(self.discrete_gpu_check)
@@ -140,7 +144,8 @@ class PreferencesDialog(QDialog):
             default_game_runner=self.game_runner_combo.currentData() or "umu",
             default_wine_binary=self.wine_selector.selected_path(),
             default_proton_path=self.proton_selector.selected_path(),
-            default_sandbox_enabled=self.sandbox_check.isChecked(),
+            default_sandbox_enabled=(self.sandbox_profile_combo.currentData() or "standard") != "off",
+            default_sandbox_profile=self.sandbox_profile_combo.currentData() or "standard",
             auto_pin_portable_apps=self.auto_pin_check.isChecked(),
             auto_install_deps=self.auto_deps_combo.currentData() or "ask",
             prefer_bundled_redists=self.prefer_bundled_check.isChecked(),

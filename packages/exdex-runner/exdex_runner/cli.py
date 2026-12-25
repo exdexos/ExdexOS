@@ -41,6 +41,7 @@ from exdex_runner.paths import ExdexPaths
 from exdex_runner.profiles import apply_profile
 from exdex_runner.registry import AppRegistry, make_app_id
 from exdex_runner.runner import build_launch_spec, launch_app, launch_ephemeral
+from exdex_runner.sandbox import apply_sandbox_profile
 
 
 def _ensure_qapp() -> Any:
@@ -163,15 +164,17 @@ def execute_install_flow(
             id=app_id,
             name=decision.app_name or decision.custom_entry.name,
             prefix_path=str(prefix_path),
-            sandbox_enabled=decision.sandbox_enabled,
         )
     else:
+        sb_profile = "off" if not decision.sandbox_enabled else (decision.sandbox_profile or settings.default_sandbox_profile)
+        sb_cfg = apply_sandbox_profile(sb_profile)
         base = AppEntry(
             id=app_id,
             name=decision.app_name or file_path.stem,
             source_path=str(file_path.resolve()),
             prefix_path=str(prefix_path),
-            sandbox_enabled=decision.sandbox_enabled,
+            sandbox_enabled=sb_cfg.is_enabled,
+            sandbox_config=sb_cfg.to_dict(),
         )
         entry = apply_profile(base, decision.profile, capabilities, settings=settings)
         entry = _apply_decision_runtime(entry, decision)
@@ -385,13 +388,16 @@ def execute_prompt_decision(
         if decision.custom_entry is not None:
             draft = decision.custom_entry
         else:
+            sb_profile = "off" if not decision.sandbox_enabled else (decision.sandbox_profile or settings.default_sandbox_profile)
+            sb_cfg = apply_sandbox_profile(sb_profile)
             draft = apply_profile(
                 AppEntry(
                     id="ephemeral",
                     name=decision.app_name or file_path.stem,
                     source_path=str(file_path),
                     prefix_path="",
-                    sandbox_enabled=decision.sandbox_enabled,
+                    sandbox_enabled=sb_cfg.is_enabled,
+                    sandbox_config=sb_cfg.to_dict(),
                 ),
                 decision.profile,
                 capabilities,
@@ -710,6 +716,7 @@ def main_run(argv: list[str] | None = None) -> int:
             profile="desktop",
             add_to_menu=True,
             sandbox_enabled=settings.default_sandbox_enabled,
+            sandbox_profile=settings.default_sandbox_profile,
         )
         execute_install_flow(
             file_path=file_path,

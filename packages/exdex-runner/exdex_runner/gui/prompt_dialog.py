@@ -46,6 +46,7 @@ class PromptDecision:
     target_prefix_app_id: str | None = None
     add_to_menu: bool = True
     sandbox_enabled: bool = True
+    sandbox_profile: str = "standard"
     auto_install_next_time: bool = False
     custom_entry: AppEntry | None = None
     runner: str | None = None
@@ -131,6 +132,14 @@ class PromptDialog(QDialog):
         form.addRow(t("prompt.runtime"), self.runtime_combo)
         self._sync_runtime_combo_for_profile(self.profile_combo.currentData() or "desktop")
 
+        self.sandbox_profile_combo = QComboBox(self)
+        for prof in ("off", "low", "standard", "maximum"):
+            self.sandbox_profile_combo.addItem(t(f"sandbox.profile_{prof}"), prof)
+        sb_idx = self.sandbox_profile_combo.findData(settings.default_sandbox_profile)
+        if sb_idx >= 0:
+            self.sandbox_profile_combo.setCurrentIndex(sb_idx)
+        form.addRow(t("prompt.sandbox_profile"), self.sandbox_profile_combo)
+
         root.addLayout(form)
 
         self.add_menu_check = QCheckBox(t("prompt.add_menu"), self)
@@ -138,10 +147,6 @@ class PromptDialog(QDialog):
             inspection.classification == "installer" or settings.auto_pin_portable_apps
         )
         root.addWidget(self.add_menu_check)
-
-        self.sandbox_check = QCheckBox(t("prompt.sandbox"), self)
-        self.sandbox_check.setChecked(settings.default_sandbox_enabled)
-        root.addWidget(self.sandbox_check)
 
         self.auto_install_check = QCheckBox(t("prompt.auto_install"), self)
         self.auto_install_check.setChecked(settings.auto_install_detected)
@@ -238,17 +243,22 @@ class PromptDialog(QDialog):
             )
 
     def _open_advanced(self) -> None:
+        from exdex_runner.sandbox import apply_sandbox_profile
+
+        sb_prof = self.sandbox_profile_combo.currentData() or "standard"
         runner, wine_bin, proton_path = read_unified_runtime_selection(self.runtime_combo)
         if self._custom_entry is not None:
             draft = self._custom_entry
         else:
+            sb_cfg = apply_sandbox_profile(sb_prof)
             draft = apply_profile(
                 AppEntry(
                     id="draft",
                     name=self.name_edit.text().strip() or self._file_path.stem,
                     source_path=str(self._file_path),
                     prefix_path="",
-                    sandbox_enabled=self.sandbox_check.isChecked(),
+                    sandbox_enabled=sb_cfg.is_enabled,
+                    sandbox_config=sb_cfg.to_dict(),
                 ),
                 self.profile_combo.currentData() or "desktop",
                 self._caps,
@@ -265,7 +275,9 @@ class PromptDialog(QDialog):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._custom_entry = dlg.updated_entry()
             self.name_edit.setText(self._custom_entry.name)
-            self.sandbox_check.setChecked(self._custom_entry.sandbox_enabled)
+            sb_idx = self.sandbox_profile_combo.findData(self._custom_entry.resolved_sandbox_config().profile)
+            if sb_idx >= 0:
+                self.sandbox_profile_combo.setCurrentIndex(sb_idx)
             populate_unified_runtime_combo(
                 self.runtime_combo,
                 self._caps,
@@ -280,13 +292,15 @@ class PromptDialog(QDialog):
 
     def decision(self) -> PromptDecision:
         runner, wine_bin, proton_path = read_unified_runtime_selection(self.runtime_combo)
+        sb_profile = self.sandbox_profile_combo.currentData() or "standard"
         return PromptDecision(
             action=self._selected_action,
             app_name=self.name_edit.text().strip() or self._file_path.stem,
             profile=self.profile_combo.currentData() or "desktop",
             target_prefix_app_id=self.target_prefix_combo.currentData(),
             add_to_menu=self.add_menu_check.isChecked(),
-            sandbox_enabled=self.sandbox_check.isChecked(),
+            sandbox_enabled=sb_profile != "off",
+            sandbox_profile=sb_profile,
             auto_install_next_time=self.auto_install_check.isChecked(),
             custom_entry=self._custom_entry,
             runner=runner,

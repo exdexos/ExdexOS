@@ -472,3 +472,68 @@ def test_settings_preferences_and_manager_gaming_controls(qapp, tmp_path: Path):
     assert "NTSync:" in status
     assert "dGPU: NVIDIA" in status
     win.close()
+
+
+def test_flatseal_sandbox_widget_and_dialogs(qapp, tmp_path: Path):
+    from exdex_runner.sandbox import SandboxPathShare, apply_sandbox_profile
+
+    caps = SystemCapabilities(wine="/usr/bin/wine", umu_run="/usr/bin/umu-run", bwrap="/usr/bin/bwrap")
+    entry = AppEntry(
+        id="sb-1",
+        name="SandboxedGame",
+        source_path="/tmp/g.exe",
+        prefix_path="/tmp/pfx/sb-1",
+        runner="umu",
+        sandbox_config=apply_sandbox_profile("standard").to_dict(),
+    )
+    dlg = SettingsDialog(entry, caps, is_existing_prefix=True)
+    sw = dlg.sandbox_widget
+    assert sw.profile_combo.currentData() == "standard"
+    assert sw.allow_network_check.isChecked() is True
+    assert sw.disable_z_check.isChecked() is True
+    assert sw.bypass_pv_check.isEnabled() is True
+
+    # Switch to Maximum preset -> network off, input off, IPC isolated, bypass PV on, GPU stays on
+    max_idx = sw.profile_combo.findData("maximum")
+    sw.profile_combo.setCurrentIndex(max_idx)
+    assert sw.allow_network_check.isChecked() is False
+    assert sw.allow_gpu_check.isChecked() is True
+    assert sw.allow_input_check.isChecked() is False
+    assert sw.isolate_ipc_check.isChecked() is True
+    assert sw.bypass_pv_check.isChecked() is True
+
+    # Toggle one switch -> flips profile to custom
+    sw.allow_input_check.setChecked(True)
+    assert sw.profile_combo.currentData() == "custom"
+
+    # Add a RO folder share and verify round-trip through SettingsDialog.updated_entry()
+    sw._add_share_row("/tmp/shared_mods", "ro")
+    updated = dlg.updated_entry()
+    cfg = updated.resolved_sandbox_config()
+    assert cfg.profile == "custom"
+    assert cfg.allow_network is False
+    assert cfg.allow_input_devices is True
+    assert SandboxPathShare("/tmp/shared_mods", "ro") in cfg.shared_paths
+    assert updated.sandbox_enabled is True
+    dlg.close()
+
+    # PromptDialog & PreferencesDialog sandbox profile dropdowns
+    inspection = InspectionResult(
+        is_valid_windows_binary=True,
+        file_type="pe_exe",
+        classification="application",
+        app_name="Untrusted",
+        architecture="x64",
+    )
+    prompt = PromptDialog(inspection, tmp_path / "u.exe", [], GlobalSettings(default_sandbox_profile="maximum"), caps)
+    assert prompt.sandbox_profile_combo.currentData() == "maximum"
+    prompt._selected_action = "run_standalone"
+    dec = prompt.decision()
+    assert dec.sandbox_profile == "maximum"
+    assert dec.sandbox_enabled is True
+    prompt.close()
+
+    prefs = PreferencesDialog(GlobalSettings(default_sandbox_profile="maximum"), caps)
+    assert prefs.updated_settings().default_sandbox_profile == "maximum"
+    assert prefs.updated_settings().default_sandbox_enabled is True
+    prefs.close()

@@ -44,7 +44,7 @@ from exdex_runner.gui.runtime_widgets import (
     read_unified_runtime_selection,
 )
 from exdex_runner.gui.settings_dialog import SettingsDialog
-from exdex_runner.i18n import set_language, t, translate_profile
+from exdex_runner.i18n import set_language, t, translate_profile, translate_sandbox_profile
 from exdex_runner.inspector import inspect_binary
 from exdex_runner.integration import detect_capabilities
 from exdex_runner.menu_sync import (
@@ -355,7 +355,7 @@ class ManagerWindow(QMainWindow):
                 runner_kind=runner_kind,
                 runtime_desc=runtime_desc,
                 arch=app.wine_arch,
-                sandbox=t("common.on") if app.sandbox_enabled else t("common.off"),
+                sandbox=translate_sandbox_profile(app.resolved_sandbox_config().profile),
                 exe=app.source_path,
                 prefix=app.prefix_path,
                 shortcuts=len(app.desktop_files),

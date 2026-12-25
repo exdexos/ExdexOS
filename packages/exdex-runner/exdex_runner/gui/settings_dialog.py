@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from exdex_runner.gui.runtime_widgets import RuntimeSelector
+from exdex_runner.gui.sandbox_widget import SandboxSettingsWidget
 from exdex_runner.i18n import t, translate_profile
 from exdex_runner.models import AppEntry, SystemCapabilities
 from exdex_runner.profiles import PROFILE_NAMES, apply_profile
@@ -302,28 +303,8 @@ class SettingsDialog(QDialog):
     def _build_sandbox_tab(self) -> None:
         tab = QWidget(self)
         layout = QVBoxLayout(tab)
-
-        self.sandbox_check = QCheckBox(t("prompt.sandbox"), tab)
-        layout.addWidget(self.sandbox_check)
-
-        self.sandbox_info = QLabel(t("settings.sandbox_info"), tab)
-        self.sandbox_info.setWordWrap(True)
-        layout.addWidget(self.sandbox_info)
-
-        layout.addWidget(QLabel(t("settings.sandbox_extra_label"), tab))
-        self.extra_paths_list = QListWidget(tab)
-        layout.addWidget(self.extra_paths_list)
-
-        row = QHBoxLayout()
-        add_path = QPushButton(t("settings.add_folder"), tab)
-        add_path.clicked.connect(self._add_sandbox_folder)
-        rem_path = QPushButton(t("common.remove_selected"), tab)
-        rem_path.clicked.connect(self._remove_sandbox_folder)
-        row.addWidget(add_path)
-        row.addWidget(rem_path)
-        row.addStretch()
-        layout.addLayout(row)
-
+        self.sandbox_widget = SandboxSettingsWidget(tab)
+        layout.addWidget(self.sandbox_widget)
         self.tabs.addTab(tab, t("settings.tab_sandbox"))
 
     def _populate_from_entry(self, entry: AppEntry) -> None:
@@ -385,10 +366,7 @@ class SettingsDialog(QDialog):
                 self.env_table.setItem(row, 0, QTableWidgetItem(key))
                 self.env_table.setItem(row, 1, QTableWidgetItem(val))
 
-            self.sandbox_check.setChecked(entry.sandbox_enabled)
-            self.extra_paths_list.clear()
-            for p in entry.sandbox_extra_paths:
-                self.extra_paths_list.addItem(p)
+            self.sandbox_widget.set_config(entry.resolved_sandbox_config())
 
             self._sync_runner_dependent_controls()
         finally:
@@ -405,6 +383,7 @@ class SettingsDialog(QDialog):
 
     def _sync_runner_dependent_controls(self) -> None:
         runner = self.runner_combo.currentData()
+        self.sandbox_widget.set_runner(runner or "wine")
         if runner == "umu":
             self.wine_selector.setEnabled(False)
             self.wine_selector.setToolTip(t("settings.tooltip_switch_wine"))
@@ -511,10 +490,8 @@ class SettingsDialog(QDialog):
         wine_binary = self.wine_selector.selected_path()
         proton_path = self.proton_selector.selected_path()
 
-        extra_paths = [
-            self.extra_paths_list.item(i).text()
-            for i in range(self.extra_paths_list.count())
-        ]
+        sandbox_cfg = self.sandbox_widget.config()
+        extra_paths = [s.path for s in sandbox_cfg.shared_paths]
 
         runner = self.runner_combo.currentData() or "wine"
         wine_arch = "win64" if runner == "umu" else (self.arch_combo.currentData() or "win64")
@@ -545,6 +522,7 @@ class SettingsDialog(QDialog):
             hdr=self.hdr_check.isChecked(),
             dll_overrides=self._read_table(self.dll_table),
             env_vars=self._read_table(self.env_table),
-            sandbox_enabled=self.sandbox_check.isChecked(),
+            sandbox_enabled=sandbox_cfg.is_enabled,
             sandbox_extra_paths=extra_paths,
+            sandbox_config=sandbox_cfg.to_dict(),
         )
