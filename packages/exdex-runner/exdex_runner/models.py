@@ -45,6 +45,19 @@ def infer_wine_name(path: str | Path) -> str:
 
 
 @dataclass(frozen=True)
+class GpuDevice:
+    """A PCI GPU discovered under ``/sys/class/drm/card*``."""
+
+    card: str
+    vendor: str  # "nvidia" | "amd" | "intel" | "unknown"
+    vendor_id: str
+    device_id: str
+    boot_vga: bool
+    is_discrete: bool
+    label: str
+
+
+@dataclass(frozen=True)
 class RuntimeInstallation:
     """A discovered local Wine or Proton runtime installation."""
 
@@ -118,6 +131,12 @@ class SystemCapabilities:
     dxvk_dir: str | None = None
     vkd3d_dir: str | None = None
     ntsync_available: bool = False
+    gpus: list[GpuDevice] = field(default_factory=list)
+    has_discrete_gpu: bool = False
+    discrete_gpu_vendor: str | None = None
+    discrete_gpu_pci_id: str | None = None
+    wayland_session: bool = False
+    hdr_wsi_layer: bool = False
 
     def resolved_wine_runtimes(self) -> list[RuntimeInstallation]:
         """Return discovered Wine runtimes, falling back to ``self.wine`` when populated directly."""
@@ -213,6 +232,7 @@ class GlobalSettings:
     auto_pin_portable_apps: bool = False
     auto_install_deps: str = "ask"  # "ask" | "safe" | "off"
     prefer_bundled_redists: bool = True
+    default_use_discrete_gpu: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -253,6 +273,8 @@ class AppEntry:
     gamescope: bool = False
     gamescope_args: list[str] = field(default_factory=lambda: ["-f", "-W", "1920", "-H", "1080"])
     mangohud: bool = False
+    use_discrete_gpu: bool = False
+    hdr: bool = False
     sandbox_enabled: bool = True
     sandbox_extra_paths: list[str] = field(default_factory=list)
     icon_path: str | None = None

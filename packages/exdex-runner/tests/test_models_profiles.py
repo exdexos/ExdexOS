@@ -169,3 +169,30 @@ def test_apply_profile_respects_default_wine_binary():
     low = apply_profile(entry, "low_spec", caps, settings=settings)
     assert low.runner == "wine"
     assert low.wine_binary == "/opt/wine-ge/bin/wine"
+
+
+def test_gaming_settings_defaults_and_profile_discrete_gpu():
+    legacy_entry = AppEntry.from_dict(
+        {"id": "g-1", "name": "G", "source_path": "/tmp/g.exe", "prefix_path": "/tmp/p"}
+    )
+    assert legacy_entry.use_discrete_gpu is False
+    assert legacy_entry.hdr is False
+
+    legacy_settings = GlobalSettings.from_dict({})
+    assert legacy_settings.default_use_discrete_gpu is False
+
+    hybrid_caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        has_discrete_gpu=True,
+        discrete_gpu_vendor="nvidia",
+    )
+    game = apply_profile(legacy_entry, "gaming", hybrid_caps)
+    assert game.use_discrete_gpu is True
+    assert game.hdr is False
+
+    desk = apply_profile(legacy_entry, "desktop", hybrid_caps, settings=GlobalSettings(default_use_discrete_gpu=False))
+    assert desk.use_discrete_gpu is False
+
+    desk_on = apply_profile(legacy_entry, "desktop", hybrid_caps, settings=GlobalSettings(default_use_discrete_gpu=True))
+    assert desk_on.use_discrete_gpu is True

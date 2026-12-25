@@ -50,6 +50,7 @@ def apply_profile(
             gamemode=False,
             gamescope=False,
             mangohud=False,
+            use_discrete_gpu=bool(settings.default_use_discrete_gpu) if settings else False,
         )
 
     if profile == "gaming":
@@ -70,6 +71,7 @@ def apply_profile(
             gamemode=bool(caps.gamemode),
             gamescope=False,
             mangohud=False,
+            use_discrete_gpu=bool(caps.has_discrete_gpu),
         )
 
     # profile == "low_spec"
@@ -86,4 +88,5 @@ def apply_profile(
         gamemode=bool(caps.gamemode),
         gamescope=False,
         mangohud=False,
+        use_discrete_gpu=bool(settings.default_use_discrete_gpu) if settings else False,
     )

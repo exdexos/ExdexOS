@@ -5,6 +5,7 @@ from exdex_runner.integration import (
     _discover_steam_library_common_dirs,
     configure_wine_dxvk,
     detect_capabilities,
+    detect_gpus,
     discover_proton_installations,
     discover_proton_runtimes,
     discover_wine_runtimes,
@@ -210,3 +211,42 @@ def test_discover_steam_library_common_dirs_parses_vdf(tmp_path: Path):
     )
     extra = _discover_steam_library_common_dirs([(steam_root, "Steam")])
     assert extra == [(extra_lib / "steamapps" / "common", "Steam")]
+
+
+def _make_drm_card(drm_root: Path, card: str, vendor: str, device: str, boot_vga: str) -> None:
+    dev = drm_root / card / "device"
+    dev.mkdir(parents=True)
+    (dev / "vendor").write_text(f"0x{vendor}\n", encoding="utf-8")
+    (dev / "device").write_text(f"0x{device}\n", encoding="utf-8")
+    (dev / "boot_vga").write_text(f"{boot_vga}\n", encoding="utf-8")
+
+
+def test_detect_gpus_single_and_hybrid_laptops(tmp_path: Path):
+    # Single GPU desktop + connector dirs (must be ignored)
+    single = tmp_path / "single"
+    _make_drm_card(single, "card0", "8086", "a7a0", "1")
+    (single / "card0-DP-1").mkdir()
+    (single / "renderD128").mkdir()
+    gpus_single = detect_gpus(single)
+    assert len(gpus_single) == 1
+    assert gpus_single[0].is_discrete is False
+
+    # Intel iGPU + NVIDIA Optimus dGPU
+    optimus = tmp_path / "optimus"
+    _make_drm_card(optimus, "card0", "8086", "a7a0", "1")
+    _make_drm_card(optimus, "card1", "10de", "28e0", "0")
+    caps_nv = detect_capabilities(search_roots=[], wine_search_roots=[], drm_root=optimus, env={"XDG_SESSION_TYPE": "wayland"})
+    assert caps_nv.has_discrete_gpu is True
+    assert caps_nv.discrete_gpu_vendor == "nvidia"
+    assert caps_nv.discrete_gpu_pci_id == "10de:28e0"
+    assert caps_nv.wayland_session is True
+
+    # AMD iGPU + AMD dGPU on X11
+    amd_hybrid = tmp_path / "amd_hybrid"
+    _make_drm_card(amd_hybrid, "card0", "1002", "15bf", "1")
+    _make_drm_card(amd_hybrid, "card1", "1002", "7480", "0")
+    caps_amd = detect_capabilities(search_roots=[], wine_search_roots=[], drm_root=amd_hybrid, env={"XDG_SESSION_TYPE": "x11"})
+    assert caps_amd.has_discrete_gpu is True
+    assert caps_amd.discrete_gpu_vendor == "amd"
+    assert caps_amd.discrete_gpu_pci_id == "1002:7480"
+    assert caps_amd.wayland_session is False

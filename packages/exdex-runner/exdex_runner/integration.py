@@ -7,9 +7,11 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from exdex_runner.models import (
+    GpuDevice,
     RuntimeInstallation,
     SystemCapabilities,
     infer_proton_name,
@@ -258,6 +260,102 @@ def discover_wine_runtimes(
     return found
 
 
+_CARD_DIR_RE = re.compile(r"^card\d+$")
+_GPU_VENDOR_NAMES: dict[str, str] = {
+    "10de": "nvidia",
+    "1002": "amd",
+    "8086": "intel",
+}
+_GPU_VENDOR_LABELS: dict[str, str] = {
+    "nvidia": "NVIDIA",
+    "amd": "AMD",
+    "intel": "Intel",
+    "unknown": "GPU",
+}
+
+
+def _read_sysfs_hex(path: Path) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8", errors="ignore").strip().lower()
+    except OSError:
+        return ""
+    if raw.startswith("0x"):
+        raw = raw[2:]
+    return raw
+
+
+def detect_gpus(drm_root: Path = Path("/sys/class/drm")) -> list[GpuDevice]:
+    """Discover PCI GPUs from ``/sys/class/drm/card*`` and mark any hybrid discrete GPU."""
+    if not drm_root.is_dir():
+        return []
+
+    raw_cards: list[tuple[str, str, str, str, bool]] = []
+    try:
+        entries = sorted(drm_root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+
+    for entry in entries:
+        if not _CARD_DIR_RE.match(entry.name):
+            continue
+        dev_dir = entry / "device"
+        if not dev_dir.is_dir():
+            continue
+        vendor_id = _read_sysfs_hex(dev_dir / "vendor")
+        device_id = _read_sysfs_hex(dev_dir / "device")
+        if not vendor_id:
+            continue
+        boot_vga = _read_sysfs_hex(dev_dir / "boot_vga") == "1"
+        vendor = _GPU_VENDOR_NAMES.get(vendor_id, "unknown")
+        raw_cards.append((entry.name, vendor, vendor_id, device_id, boot_vga))
+
+    if not raw_cards:
+        return []
+
+    discrete_idx: int | None = None
+    if len(raw_cards) >= 2:
+        # Priority: non-boot NVIDIA -> any NVIDIA paired with Intel/AMD -> non-boot AMD -> any non-boot secondary
+        for idx, (_c, vendor, _vid, _did, boot) in enumerate(raw_cards):
+            if vendor == "nvidia" and not boot:
+                discrete_idx = idx
+                break
+        if discrete_idx is None:
+            has_igpu = any(v in ("intel", "amd") for _, v, _, _, _ in raw_cards)
+            if has_igpu:
+                for idx, (_c, vendor, _vid, _did, _boot) in enumerate(raw_cards):
+                    if vendor == "nvidia":
+                        discrete_idx = idx
+                        break
+        if discrete_idx is None:
+            for idx, (_c, vendor, _vid, _did, boot) in enumerate(raw_cards):
+                if vendor == "amd" and not boot:
+                    discrete_idx = idx
+                    break
+        if discrete_idx is None:
+            for idx, (_c, _vendor, _vid, _did, boot) in enumerate(raw_cards):
+                if not boot:
+                    discrete_idx = idx
+                    break
+
+    devices: list[GpuDevice] = []
+    for idx, (card, vendor, vendor_id, device_id, boot_vga) in enumerate(raw_cards):
+        is_discrete = idx == discrete_idx
+        v_label = _GPU_VENDOR_LABELS.get(vendor, "GPU")
+        role = "Discrete GPU" if is_discrete else "GPU"
+        devices.append(
+            GpuDevice(
+                card=card,
+                vendor=vendor,
+                vendor_id=vendor_id,
+                device_id=device_id,
+                boot_vga=boot_vga,
+                is_discrete=is_discrete,
+                label=f"{v_label} {role}",
+            )
+        )
+    return devices
+
+
 def _find_first_existing_dir(candidates: tuple[str, ...]) -> str | None:
     for candidate in candidates:
         path = Path(candidate)
@@ -269,12 +367,33 @@ def _find_first_existing_dir(candidates: tuple[str, ...]) -> str | None:
 def detect_capabilities(
     search_roots: list[Path] | None = None,
     wine_search_roots: list[Path] | None = None,
+    drm_root: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> SystemCapabilities:
-    """Inspect the host environment for Wine, Proton/umu, gaming wrappers, and DXVK/VKD3D."""
+    """Inspect the host environment for Wine, Proton/umu, gaming wrappers, GPUs, and HDR/DXVK/VKD3D."""
+    source_env = os.environ if env is None else env
     proton_runtimes = discover_proton_runtimes(search_roots)
     wine_runtimes = discover_wine_runtimes(wine_search_roots)
     proton_dirs = [rt.path for rt in proton_runtimes]
     wine_bin = shutil.which("wine") or (wine_runtimes[0].path if wine_runtimes else None)
+    gpus = detect_gpus(drm_root or Path("/sys/class/drm"))
+    discrete = next((g for g in gpus if g.is_discrete), None)
+    discrete_pci = (
+        f"{discrete.vendor_id}:{discrete.device_id}"
+        if discrete and discrete.vendor_id and discrete.device_id
+        else None
+    )
+    wayland_session = (
+        source_env.get("XDG_SESSION_TYPE", "").strip().lower() == "wayland"
+        or bool(source_env.get("WAYLAND_DISPLAY", "").strip())
+    )
+    hdr_wsi_layer = any(
+        Path(p).is_file()
+        for p in (
+            "/usr/share/vulkan/implicit_layer.d/VkLayer_hdr_wsi.json",
+            "/usr/local/share/vulkan/implicit_layer.d/VkLayer_hdr_wsi.json",
+        )
+    )
     return SystemCapabilities(
         wine=wine_bin,
         umu_run=shutil.which("umu-run"),
@@ -287,9 +406,29 @@ def detect_capabilities(
         proton_paths=proton_dirs,
         wine_runtimes=wine_runtimes,
         proton_runtimes=proton_runtimes,
-        dxvk_dir=_find_first_existing_dir(("/usr/share/dxvk", "/usr/lib/dxvk")),
-        vkd3d_dir=_find_first_existing_dir(("/usr/share/vkd3d-proton", "/usr/lib/vkd3d-proton")),
+        dxvk_dir=_find_first_existing_dir(
+            (
+                "/usr/share/dxvk",
+                "/usr/lib/dxvk",
+                str(Path.home() / ".local" / "share" / "exdex" / "dxvk"),
+            )
+        ),
+        vkd3d_dir=_find_first_existing_dir(
+            (
+                "/usr/share/vkd3d-proton",
+                "/usr/lib/vkd3d-proton",
+                "/usr/share/vkd3d-proton-bin",
+                "/usr/lib/vkd3d-proton-bin",
+                str(Path.home() / ".local" / "share" / "exdex" / "vkd3d-proton"),
+            )
+        ),
         ntsync_available=Path("/dev/ntsync").exists(),
+        gpus=gpus,
+        has_discrete_gpu=discrete is not None,
+        discrete_gpu_vendor=discrete.vendor if discrete else None,
+        discrete_gpu_pci_id=discrete_pci,
+        wayland_session=wayland_session,
+        hdr_wsi_layer=hdr_wsi_layer,
     )
 
 
