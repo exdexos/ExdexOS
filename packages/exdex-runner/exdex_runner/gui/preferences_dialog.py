@@ -61,6 +61,12 @@ class PreferencesDialog(QDialog):
         self.prefer_bundled_check = QCheckBox(t("prefs.prefer_bundled"), self)
         self.prefer_bundled_check.setChecked(settings.prefer_bundled_redists)
 
+        self.discrete_gpu_check = QCheckBox(t("prefs.discrete_gpu"), self)
+        self.discrete_gpu_check.setChecked(settings.default_use_discrete_gpu and capabilities.has_discrete_gpu)
+        if not capabilities.has_discrete_gpu:
+            self.discrete_gpu_check.setEnabled(False)
+            self.discrete_gpu_check.setToolTip(t("settings.tooltip_no_discrete_gpu"))
+
         self.desktop_runner_combo = QComboBox(self)
         self.desktop_runner_combo.addItem(t("prefs.wine_recommended"), "wine")
         self.desktop_runner_combo.addItem(t("prefs.proton_umu"), "umu")
@@ -105,6 +111,7 @@ class PreferencesDialog(QDialog):
         form.addRow(self.sandbox_check)
         form.addRow(t("prefs.auto_deps"), self.auto_deps_combo)
         form.addRow(self.prefer_bundled_check)
+        form.addRow(self.discrete_gpu_check)
         form.addRow(t("prefs.desktop_runner"), self.desktop_runner_combo)
         form.addRow(t("prefs.game_runner"), self.game_runner_combo)
         form.addRow(t("prefs.default_wine"), self.wine_selector)
@@ -137,4 +144,5 @@ class PreferencesDialog(QDialog):
             auto_pin_portable_apps=self.auto_pin_check.isChecked(),
             auto_install_deps=self.auto_deps_combo.currentData() or "ask",
             prefer_bundled_redists=self.prefer_bundled_check.isChecked(),
+            default_use_discrete_gpu=self.discrete_gpu_check.isChecked(),
         )

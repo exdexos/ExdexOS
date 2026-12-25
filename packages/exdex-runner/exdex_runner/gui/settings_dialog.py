@@ -224,13 +224,37 @@ class SettingsDialog(QDialog):
         if not self._caps.mangohud:
             self.mangohud_check.setEnabled(False)
             self.mangohud_check.setToolTip(t("settings.tooltip_install_mangohud"))
-        for chk in (self.gamemode_check, self.gamescope_check, self.mangohud_check):
+
+        self.discrete_gpu_check = QCheckBox(t("settings.discrete_gpu"), tab)
+        if self._caps.has_discrete_gpu:
+            vendor_name = (self._caps.discrete_gpu_vendor or "GPU").upper()
+            self.discrete_gpu_check.setToolTip(t("settings.tooltip_discrete_gpu", vendor=vendor_name))
+        else:
+            self.discrete_gpu_check.setEnabled(False)
+            self.discrete_gpu_check.setToolTip(t("settings.tooltip_no_discrete_gpu"))
+
+        self.hdr_check = QCheckBox(t("settings.hdr"), tab)
+        if self._caps.wayland_session or bool(self._caps.gamescope):
+            self.hdr_check.setToolTip(t("settings.tooltip_hdr"))
+        else:
+            self.hdr_check.setEnabled(False)
+            self.hdr_check.setToolTip(t("settings.tooltip_no_hdr"))
+
+        for chk in (
+            self.gamemode_check,
+            self.gamescope_check,
+            self.mangohud_check,
+            self.discrete_gpu_check,
+            self.hdr_check,
+        ):
             chk.toggled.connect(self._mark_custom_profile)
 
         form.addRow(self.gamemode_check)
         form.addRow(self.gamescope_check)
         form.addRow(t("settings.gamescope_flags"), self.gamescope_args_edit)
         form.addRow(self.mangohud_check)
+        form.addRow(self.discrete_gpu_check)
+        form.addRow(self.hdr_check)
         self.tabs.addTab(tab, t("settings.tab_gaming"))
 
     def _build_overrides_tab(self) -> None:
@@ -342,6 +366,10 @@ class SettingsDialog(QDialog):
             self.gamescope_check.setChecked(entry.gamescope and bool(self._caps.gamescope))
             self.gamescope_args_edit.setText(shlex.join(entry.gamescope_args))
             self.mangohud_check.setChecked(entry.mangohud and bool(self._caps.mangohud))
+            self.discrete_gpu_check.setChecked(entry.use_discrete_gpu and self._caps.has_discrete_gpu)
+            self.hdr_check.setChecked(
+                entry.hdr and (self._caps.wayland_session or bool(self._caps.gamescope))
+            )
 
             self.dll_table.setRowCount(0)
             for dll, mode in entry.dll_overrides.items():
@@ -513,6 +541,8 @@ class SettingsDialog(QDialog):
             gamescope=self.gamescope_check.isChecked(),
             gamescope_args=gs_args or ["-f", "-W", "1920", "-H", "1080"],
             mangohud=self.mangohud_check.isChecked(),
+            use_discrete_gpu=self.discrete_gpu_check.isChecked(),
+            hdr=self.hdr_check.isChecked(),
             dll_overrides=self._read_table(self.dll_table),
             env_vars=self._read_table(self.env_table),
             sandbox_enabled=self.sandbox_check.isChecked(),

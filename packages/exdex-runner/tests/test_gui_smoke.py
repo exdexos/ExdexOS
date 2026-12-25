@@ -419,3 +419,56 @@ def test_prompt_and_preferences_auto_deps_controls(qapp, tmp_path: Path):
     assert updated.auto_install_deps == "safe"
     assert updated.prefer_bundled_redists is False
     prefs.close()
+
+
+def test_settings_preferences_and_manager_gaming_controls(qapp, tmp_path: Path):
+    caps_hybrid = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        ntsync_available=True,
+        has_discrete_gpu=True,
+        discrete_gpu_vendor="nvidia",
+        wayland_session=True,
+    )
+    entry = AppEntry(
+        id="g-1",
+        name="Game",
+        source_path="/tmp/g.exe",
+        prefix_path="/tmp/pfx/g-1",
+        use_discrete_gpu=True,
+        hdr=True,
+    )
+    dlg = SettingsDialog(entry, caps_hybrid, is_existing_prefix=True)
+    assert dlg.discrete_gpu_check.isEnabled() is True
+    assert dlg.discrete_gpu_check.isChecked() is True
+    assert dlg.hdr_check.isEnabled() is True
+    assert dlg.hdr_check.isChecked() is True
+    updated = dlg.updated_entry()
+    assert updated.use_discrete_gpu is True
+    assert updated.hdr is True
+    dlg.close()
+
+    # Single-GPU X11 host without Gamescope -> both disabled
+    caps_basic = SystemCapabilities(wine="/usr/bin/wine", has_discrete_gpu=False, wayland_session=False, gamescope=None)
+    dlg_basic = SettingsDialog(entry, caps_basic, is_existing_prefix=True)
+    assert dlg_basic.discrete_gpu_check.isEnabled() is False
+    assert dlg_basic.hdr_check.isEnabled() is False
+    dlg_basic.close()
+
+    prefs = PreferencesDialog(GlobalSettings(default_use_discrete_gpu=True), caps_hybrid)
+    assert prefs.discrete_gpu_check.isEnabled() is True
+    assert prefs.updated_settings().default_use_discrete_gpu is True
+    prefs.close()
+
+    paths = ExdexPaths.from_env(
+        {
+            "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+            "XDG_DATA_HOME": str(tmp_path / "data"),
+            "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        }
+    )
+    win = ManagerWindow(paths, AppRegistry(paths), caps_hybrid)
+    status = win.statusBar().currentMessage()
+    assert "NTSync:" in status
+    assert "dGPU: NVIDIA" in status
+    win.close()

@@ -126,7 +126,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.esync": "Enable Esync",
         "settings.fsync": "Enable Fsync",
         "settings.ntsync": "Enable NTSync",
-        "settings.tooltip_no_ntsync": "/dev/ntsync is not available on this kernel.",
+        "settings.tooltip_no_ntsync": "/dev/ntsync is not available on this kernel (requires linux-zen >= 6.14 or modprobe ntsync).",
         "settings.open_winecfg": "Open winecfg",
         "settings.open_winetricks": "Open winetricks",
         "settings.tooltip_need_prefix_winecfg": "Create or install the prefix first before running winecfg.",
@@ -271,6 +271,16 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "deps.installing_item": "Installing {name} ({idx}/{total})...",
         "deps.done_summary": "Finished: {ok} installed, {failed} failed.",
         "deps.none_selected": "Select at least one dependency to install.",
+        # Game-focused settings (Discrete GPU, HDR, NTSync status)
+        "settings.discrete_gpu": "Use discrete GPU (Laptop PRIME offload)",
+        "settings.tooltip_discrete_gpu": "Offload rendering to detected {vendor} discrete GPU.",
+        "settings.tooltip_no_discrete_gpu": "No secondary or discrete GPU was detected on this system.",
+        "settings.hdr": "Enable HDR (Wayland / Gamescope)",
+        "settings.tooltip_hdr": "Enables DXVK/Proton HDR output. Requires KDE Display Settings HDR to be turned on.",
+        "settings.tooltip_no_hdr": "HDR requires a Wayland session (KDE Plasma 6) or Gamescope.",
+        "prefs.discrete_gpu": "Use discrete GPU by default on hybrid laptops",
+        "manager.status_ntsync": "NTSync: {status}",
+        "manager.status_dgpu": "dGPU: {vendor}",
     },
     "tr": {
         # Common
@@ -387,7 +397,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.esync": "Esync Etkinleştir",
         "settings.fsync": "Fsync Etkinleştir",
         "settings.ntsync": "NTSync Etkinleştir",
-        "settings.tooltip_no_ntsync": "/dev/ntsync bu çekirdekte kullanılamıyor.",
+        "settings.tooltip_no_ntsync": "/dev/ntsync bu çekirdekte kullanılamıyor (linux-zen >= 6.14 veya modprobe ntsync gerekir).",
         "settings.open_winecfg": "winecfg Aç",
         "settings.open_winetricks": "winetricks Aç",
         "settings.tooltip_need_prefix_winecfg": "winecfg çalıştırmadan önce prefix oluşturun veya kurulum yapın.",
@@ -532,6 +542,16 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "deps.installing_item": "{name} kuruluyor ({idx}/{total})...",
         "deps.done_summary": "Tamamlandı: {ok} kuruldu, {failed} başarısız.",
         "deps.none_selected": "Kurmak için en az bir bağımlılık seçin.",
+        # Game-focused settings (Discrete GPU, HDR, NTSync status)
+        "settings.discrete_gpu": "Harici GPU kullan (Dizüstü PRIME)",
+        "settings.tooltip_discrete_gpu": "Grafik işlemesini algılanan {vendor} harici GPU üzerine yönlendirir.",
+        "settings.tooltip_no_discrete_gpu": "Bu sistemde ikincil veya harici GPU algılanmadı.",
+        "settings.hdr": "HDR Etkinleştir (Wayland / Gamescope)",
+        "settings.tooltip_hdr": "DXVK/Proton HDR çıkışını açar. KDE Ekran Ayarları üzerinden HDR açık olmalıdır.",
+        "settings.tooltip_no_hdr": "HDR için Wayland oturumu (KDE Plasma 6) veya Gamescope gerekir.",
+        "prefs.discrete_gpu": "Hibrit dizüstü bilgisayarlarda varsayılan olarak harici GPU kullan",
+        "manager.status_ntsync": "NTSync: {status}",
+        "manager.status_dgpu": "dGPU: {vendor}",
     },
 }
 

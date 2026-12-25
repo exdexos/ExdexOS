@@ -252,10 +252,14 @@ class ManagerWindow(QMainWindow):
             t("manager.status_wine", status=wine_status),
             t("manager.status_proton", status=proton_status),
             t("manager.status_sandbox", status=ok_str if self.capabilities.bwrap else missing_str),
+            t("manager.status_ntsync", status=ok_str if self.capabilities.ntsync_available else no_str),
             t("manager.status_gamemode", status=ok_str if self.capabilities.gamemode else no_str),
             t("manager.status_gamescope", status=ok_str if self.capabilities.gamescope else no_str),
             t("manager.status_mangohud", status=ok_str if self.capabilities.mangohud else no_str),
         ]
+        if self.capabilities.has_discrete_gpu:
+            vendor_name = (self.capabilities.discrete_gpu_vendor or "GPU").upper()
+            flags.append(t("manager.status_dgpu", vendor=vendor_name))
         self.statusBar().showMessage("  |  ".join(flags))
 
     def _current_selected_id(self) -> str | None:
