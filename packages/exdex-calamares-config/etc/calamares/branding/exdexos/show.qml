@@ -20,7 +20,7 @@ Presentation {
         anchors.fill: parent
         Rectangle {
             anchors.fill: parent
-            color: "#0F172A"
+            color: "#000000"
             Column {
                 anchors.centerIn: parent
                 spacing: 18
@@ -60,7 +60,7 @@ Presentation {
         anchors.fill: parent
         Rectangle {
             anchors.fill: parent
-            color: "#0F172A"
+            color: "#000000"
             Column {
                 anchors.centerIn: parent
                 spacing: 18
@@ -101,7 +101,7 @@ Presentation {
         anchors.fill: parent
         Rectangle {
             anchors.fill: parent
-            color: "#0F172A"
+            color: "#000000"
             Column {
                 anchors.centerIn: parent
                 spacing: 18

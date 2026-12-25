@@ -463,6 +463,9 @@ def test_branding_and_installer_desktop_entry() -> None:
     assert branding["images"]["productLogo"] == "exdexos-logo.png"
     assert branding["images"]["productWelcome"] == "exdexos-banner.png"
     assert branding["slideshow"] == "show.qml"
+    assert branding["style"]["SidebarBackground"] == "#000000"
+    slides = (BRANDING_DIR / "show.qml").read_text()
+    assert slides.count('color: "#000000"') == slides.count("Slide {") > 0
 
     # Verify branding assets match canonical repo assets byte-for-byte
     assert (BRANDING_DIR / "exdexos-logo.png").read_bytes() == (
