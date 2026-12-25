@@ -38,6 +38,14 @@ sudo pacman -S --needed archiso grub python-build python-installer python-pytest
 QT_QPA_PLATFORM=offscreen packages/exdex-runner/.venv/bin/pytest tests/ packages/exdex-runner/tests -v
 ```
 
+### Calamares installation progress
+
+Calamares estimates progress from the number of packages pacman downloads and installs, including dependencies. The percentage can pause during a large download. Calamares logs `pacstrap` output as it runs.
+
+During setup and downloads, ten minutes without output or a recently updated partial download triggers an error showing the last log lines. Check the live system's internet connection and the mirror named in the error before retrying. This timeout ends before pacman installs packages and runs post-install hooks.
+
+To rebuild the ISO after changing the installer configuration or branding, run `./scripts/build-iso.sh --clean --pkg exdex-calamares-config` if the other packages are already in `iso/local-repo/`. Otherwise, run `./scripts/build-iso.sh --clean`.
+
 ## Install `exdex-runner` via `PKGBUILD` (Arch Linux / ExdexOS)
 ```bash
 # Build and install directly via makepkg

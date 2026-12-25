@@ -555,24 +555,30 @@ def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(mod, "libcalamares", fake_lib)
 
     # Success case
-    captured_cmds: list[list[str]] = []
-
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        captured_cmds.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    pacstrap = tmp_path / "pacstrap"
+    pacstrap.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$@" > "$4/args"\n'
+        'echo "Packages (3) base linux-zen dependency"\n'
+        'echo " base downloading..."\n'
+        "sleep 1.3\n"
+        'echo "checking package integrity..."\n'
+        'echo "installing base..."\n'
+    )
+    pacstrap.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     assert mod.run() is None
-    assert captured_cmds == [["pacstrap", "-K", "-C", str(pacman_conf), str(target_root), "base", "linux-zen"]]
+    assert (target_root / "args").read_text().splitlines() == [
+        "-K", "-C", str(pacman_conf), str(target_root), "base", "linux-zen"
+    ]
+    assert pytest.approx(0.10 + 0.55 / 3) in progress_calls
+    assert progress_calls == sorted(progress_calls)
     assert (target_root / "etc" / "pacman.conf").is_file()
     assert (target_root / "etc" / "pacman.d" / "mirrorlist").is_file()
     assert progress_calls[-1] == 1.0
 
     # Non-zero pacstrap exit returns Calamares error tuple
-    def fake_fail(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="error: failed retrieving file")
-
-    monkeypatch.setattr(subprocess, "run", fake_fail)
+    pacstrap.write_text("#!/bin/sh\necho 'error: failed retrieving file' >&2\nexit 1\n")
     err = mod.run()
     assert isinstance(err, tuple) and len(err) == 2
     assert "failed retrieving file" in err[1]
@@ -582,6 +588,26 @@ def test_pacstrap_run_with_mocked_libcalamares(tmp_path: Path, monkeypatch: pyte
     err_missing = mod.run()
     assert isinstance(err_missing, tuple) and len(err_missing) == 2
     assert "rootMountPoint" in err_missing[1]
+
+
+def test_pacstrap_idle_timeout(tmp_path: Path) -> None:
+    mod = _load_pacstrap_module()
+    err = mod._run_pacstrap(["sleep", "5"], tmp_path, idle_seconds=0.1)
+    assert err and "No pacstrap activity" in err
+
+    # A quiet installation hook should not be interrupted.
+    hook = ["sh", "-c", "echo ':: Running post-transaction hooks...'; sleep 0.4"]
+    assert mod._run_pacstrap(hook, tmp_path, idle_seconds=0.1) is None
+
+
+def test_pacstrap_partial_download_activity(tmp_path: Path) -> None:
+    mod = _load_pacstrap_module()
+    part = tmp_path / "var/cache/pacman/pkg/linux.pkg.tar.zst.part"
+    part.parent.mkdir(parents=True)
+    part.touch()
+    assert mod._download_active(tmp_path, 600)
+    os.utime(part, (1, 1))
+    assert not mod._download_active(tmp_path, 600)
 
 
 # ---------------------------------------------------------------------------

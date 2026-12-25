@@ -4,3 +4,4 @@ type: "job"
 name: "pacstrap"
 interface: "python"
 script: "main.py"
+weight: 40

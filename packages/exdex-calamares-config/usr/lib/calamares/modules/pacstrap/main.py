@@ -10,9 +10,15 @@ resolve official Arch ([core], [extra], [multilib]) and [exdexos] packages.
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
+import signal
 import subprocess
+import time
+from collections import deque
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Iterable
 
 try:
@@ -87,6 +93,109 @@ def _set_progress(value: float) -> None:
         libcalamares.job.setprogress(value)
 
 
+def _download_active(root: Path, seconds: float) -> bool:
+    """A large package or database can keep downloading without printing a line."""
+    cutoff = time.time() - seconds
+    for directory in (root / "var/cache/pacman/pkg", root / "var/lib/pacman/sync"):
+        for part in directory.glob("*.part"):
+            try:
+                if part.stat().st_mtime >= cutoff:
+                    return True
+            except FileNotFoundError:
+                continue  # pacman just renamed a completed download
+    return False
+
+
+def _run_pacstrap(cmd: list[str], root: Path, idle_seconds: float = 600) -> str | None:
+    """Monitor pacman output, returning a diagnostic on failure."""
+    tail: deque[str] = deque(maxlen=40)
+    total = downloaded = installed = 0
+    progress = 0.0
+    monitoring_downloads = True
+    pending = ""
+    last_activity = time.monotonic()
+    # Follow a file with an independent read offset. A background service
+    # inheriting stdout must not keep us waiting for pipe EOF after pacstrap exits.
+    with (
+        NamedTemporaryFile() as log,
+        open(log.name, encoding="utf-8", errors="replace") as reader,
+        subprocess.Popen(
+            ["stdbuf", "-oL", *cmd],
+            env={**os.environ, "LC_ALL": "C"},
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        ) as proc,
+    ):
+        while True:
+            try:
+                proc.wait(timeout=min(1.0, idle_seconds))
+            except subprocess.TimeoutExpired:
+                pass
+
+            previous = progress
+            for raw in reader:
+                pending += raw
+                if not raw.endswith("\n") and proc.returncode is None:
+                    continue
+                line = pending.strip()
+                pending = ""
+                if not line:
+                    continue
+                last_activity = time.monotonic()
+                _log_debug(line)
+                tail.append(line)
+                if line.startswith(("checking keyring", "checking package integrity", "loading package files",
+                                    ":: Processing package changes", ":: Running ", "installing ")):
+                    monitoring_downloads = False
+                # Count the resolved transaction including dependencies.
+                if line.startswith("==> Installing packages"):
+                    progress = 0.04
+                elif line.startswith(":: Synchronizing"):
+                    progress = 0.06
+                elif match := re.match(r"Packages \((\d+)\)", line):
+                    total = int(match[1])
+                    progress = 0.10
+                elif total and line.endswith(" downloading..."):
+                    downloaded += 1
+                    progress = 0.10 + 0.55 * min(downloaded / total, 1.0)
+                elif line.startswith(("checking keyring", "checking package integrity")):
+                    progress = 0.66
+                elif line.startswith(":: Processing package changes"):
+                    progress = 0.70
+                elif total and line.startswith(("installing ", "reinstalling ", "upgrading ")):
+                    installed += 1
+                    progress = 0.70 + 0.20 * min(installed / total, 1.0)
+                elif line.startswith(":: Running post-transaction hooks"):
+                    progress = 0.92
+
+            if progress > previous:
+                _set_progress(progress)
+            if proc.returncode is not None:
+                if proc.returncode:
+                    detail = "\n".join(tail)[-2000:]
+                    return f"pacstrap exited with status {proc.returncode}: {detail}"
+                return None
+
+            # Only interrupt setup and downloads. Never kill a transaction
+            # writing packages or running quiet hooks such as mkinitcpio.
+            if monitoring_downloads and time.monotonic() - last_activity >= idle_seconds:
+                if _download_active(root, idle_seconds):
+                    last_activity = time.monotonic()
+                    continue
+                os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                return (
+                    f"No pacstrap activity for {idle_seconds:g} seconds. "
+                    "Check the network connection and package mirrors.\n"
+                    + "\n".join(tail)[-2000:]
+                )
+
+
 def run() -> tuple[str, str] | None:
     """Calamares entry point. Returns ``None`` on success or ``(title, detail)`` on error."""
     if libcalamares is None:
@@ -116,21 +225,14 @@ def run() -> tuple[str, str] | None:
         return ("Base system installation failed", str(exc))
 
     _log_debug(f"exdexos/pacstrap: running {' '.join(cmd)}")
-    _set_progress(0.1)
+    try:
+        error = _run_pacstrap(cmd, Path(root_mount_point))
+    except OSError as exc:
+        return ("Base system installation failed", f"Could not run pacstrap: {exc}")
+    if error:
+        return ("Base system installation failed", error)
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.stdout:
-        _log_debug(res.stdout[-4000:])
-    if res.returncode != 0:
-        detail = (res.stderr or res.stdout or "Unknown pacstrap error").strip()
-        if len(detail) > 2000:
-            detail = detail[-2000:]
-        return (
-            "Base system installation failed",
-            f"pacstrap exited with status {res.returncode}: {detail}",
-        )
-
-    _set_progress(0.9)
+    _set_progress(0.95)
     try:
         sync_target_pacman_config(root_mount_point, pacman_conf, mirrorlist_path)
     except OSError as exc:

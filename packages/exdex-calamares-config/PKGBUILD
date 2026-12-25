@@ -1,7 +1,7 @@
 # Maintainer: ExdexOS Team
 pkgname=exdex-calamares-config
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc="ExdexOS Calamares online installer configuration, pacstrap module, post-install script, and branding"
 arch=('any')
 url="https://github.com/exdexos/ExdexOS"
