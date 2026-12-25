@@ -76,13 +76,16 @@ def test_umu_launch_spec_proton_toggles_and_isolated_home(tmp_path: Path):
 
     spec = build_launch_spec(entry, exe, caps)
     assert spec.effective_runner == "umu"
-    assert spec.argv == ["/usr/bin/umu-run", str(exe)]
+    assert spec.argv == ["/usr/bin/umu-run", r"C:\ExdexStage\game.exe"]
     assert "/usr/bin/bwrap" not in spec.argv
     assert spec.env["PROTONPATH"] == "/opt/GE-Proton9-20"
     assert spec.env["GAMEID"] == "0"
     assert spec.env["PROTON_USE_WINED3D"] == "1"
     assert spec.env["PROTON_NO_D3D12"] == "1"
     assert spec.env["HOME"] == str(prefix / "sandbox_home")
+    assert spec.env["PRESSURE_VESSEL_SHARE_HOME"] == "0"
+    assert spec.env["PRESSURE_VESSEL_HOME"] == str(prefix / "sandbox_home")
+    assert spec.env["PRESSURE_VESSEL_SHARE_PID"] == "0"
     assert spec.needs_proton_download is False
 
 
@@ -150,10 +153,11 @@ def test_bwrap_sandbox_and_wrapper_ordering_with_spaces_in_path(tmp_path: Path):
     assert argv[:7] == ["/usr/bin/gamescope", "-f", "-W", "1920", "-H", "1080", "--"]
     assert argv.index("/usr/bin/gamemoderun") < argv.index("/usr/bin/mangohud") < argv.index("/usr/bin/bwrap")
     assert argv.index("/usr/bin/bwrap") < argv.index("/usr/bin/wine")
-    # External exe dir is ro-bound with exact spaces preserved
+    # Under default standard profile, external exe dir is RO-staged into drive_c/ExdexStage
     ro_idx = [i for i, tok in enumerate(argv) if tok == "--ro-bind"]
     ro_pairs = [(argv[i + 1], argv[i + 2]) for i in ro_idx]
-    assert (str(exe_dir), str(exe_dir)) in ro_pairs
+    assert (str(exe_dir), str(prefix / "drive_c" / "ExdexStage")) in ro_pairs
+    assert r"C:\ExdexStage\Cool App.exe" in argv
     # Prefix & extra path are RW bound
     rw_idx = [i for i, tok in enumerate(argv) if tok == "--bind"]
     rw_pairs = [(argv[i + 1], argv[i + 2]) for i in rw_idx]
@@ -219,13 +223,31 @@ def test_bwrap_safe_mount_ordering_for_tmp_home_and_sockets(monkeypatch, tmp_pat
         assert (str(rt_dir), str(rt_dir)) not in bind_pairs
         assert (str(rt_dir / "wayland-0"), str(rt_dir / "wayland-0")) in bind_pairs
         assert (str(rt_dir / "bus"), str(rt_dir / "bus")) not in bind_pairs
-        # /tmp must NOT be ro-bound as a directory; target file itself is ro-bound
+        # Standard profile: private --tmpfs /tmp + single-file RO stage into drive_c/ExdexStage
         assert ("/tmp", "/tmp") not in ro_pairs
-        assert ("/tmp", "/tmp") in bind_pairs
-        assert (str(tmp_exe), str(tmp_exe)) in ro_pairs
+        assert "--tmpfs" in argv
+        assert (str(tmp_exe), str(prefix / "drive_c" / "ExdexStage" / tmp_exe.name)) in ro_pairs
         # -- separator before wine
         wine_idx = argv.index("/usr/bin/wine")
         assert argv[wine_idx - 1] == "--"
+
+        # Low profile: host /tmp stays writable, target file RO-bound directly
+        from exdex_runner.sandbox import apply_sandbox_profile
+
+        low_entry = AppEntry(
+            id="t1-low",
+            name="T1Low",
+            source_path=str(tmp_exe),
+            prefix_path=str(prefix),
+            runner="wine",
+            sandbox_enabled=True,
+            sandbox_config=apply_sandbox_profile("low").to_dict(),
+        )
+        low_spec = build_launch_spec(low_entry, tmp_exe, caps)
+        low_bind = [(low_spec.argv[i + 1], low_spec.argv[i + 2]) for i, tok in enumerate(low_spec.argv) if tok == "--bind"]
+        low_ro = [(low_spec.argv[i + 1], low_spec.argv[i + 2]) for i, tok in enumerate(low_spec.argv) if tok == "--ro-bind"]
+        assert ("/tmp", "/tmp") in low_bind
+        assert (str(tmp_exe), str(tmp_exe)) in low_ro
     finally:
         tmp_exe.unlink(missing_ok=True)
 
@@ -487,3 +509,73 @@ def test_hdr_native_wayland_vs_gamescope_no_wayland_conflict(tmp_path: Path):
     e_x11 = AppEntry(id="h4", name="H4", source_path=str(exe), prefix_path=str(tmp_path / "p"), runner="wine", hdr=True, sandbox_enabled=False)
     spec_x11 = build_launch_spec(e_x11, exe, caps_x11)
     assert any("hdr" in w.lower() for w in spec_x11.warnings)
+
+
+def test_umu_network_isolation_and_bypass_pressure_vessel(tmp_path: Path):
+    from exdex_runner.sandbox import apply_sandbox_profile
+
+    proton_dir = tmp_path / "GE-Proton10"
+    proton_dir.mkdir()
+    proton_script = proton_dir / "proton"
+    proton_script.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    pfx = tmp_path / "pfx"
+    exe = pfx / "drive_c" / "Game" / "Game.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+
+    caps = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        bwrap="/usr/bin/bwrap",
+        unshare="/usr/bin/unshare",
+        proton_paths=[str(proton_dir)],
+    )
+
+    # Case 1: umu with allow_network=False (pressure-vessel kept) -> unshare --net + UMU_RUNTIME_UPDATE=0
+    cfg_net_off = apply_sandbox_profile("standard")
+    cfg_net_off.allow_network = False
+    e_net_off = AppEntry(
+        id="u1",
+        name="U1",
+        source_path=str(exe),
+        prefix_path=str(pfx),
+        runner="umu",
+        sandbox_config=cfg_net_off.to_dict(),
+    )
+    spec_net = build_launch_spec(e_net_off, exe, caps)
+    assert spec_net.argv[:5] == ["/usr/bin/unshare", "--user", "--map-current-user", "--net", "--"]
+    assert "/usr/bin/umu-run" in spec_net.argv
+    assert spec_net.env["UMU_RUNTIME_UPDATE"] == "0"
+    assert spec_net.env["PRESSURE_VESSEL_SHARE_HOME"] == "0"
+
+    # Case 2: umu Maximum profile (bypass_pressure_vessel=True) -> direct proton run inside bwrap
+    e_max = AppEntry(
+        id="u2",
+        name="U2",
+        source_path=str(exe),
+        prefix_path=str(pfx),
+        runner="umu",
+        sandbox_config=apply_sandbox_profile("maximum").to_dict(),
+    )
+    spec_max = build_launch_spec(e_max, exe, caps)
+    assert spec_max.argv[0] == "/usr/bin/bwrap"
+    assert "--unshare-net" in spec_max.argv
+    assert "--cap-drop" in spec_max.argv
+    assert str(proton_script) in spec_max.argv
+    assert "run" in spec_max.argv
+    assert r"C:\Game\Game.exe" in spec_max.argv
+    assert spec_max.env["STEAM_COMPAT_DATA_PATH"] == str(pfx)
+    assert "/usr/bin/umu-run" not in spec_max.argv
+
+    # Case 3: bypass_pressure_vessel=True without local Proton -> graceful fallback + warning
+    caps_no_proton = SystemCapabilities(
+        wine="/usr/bin/wine",
+        umu_run="/usr/bin/umu-run",
+        bwrap="/usr/bin/bwrap",
+        unshare="/usr/bin/unshare",
+        proton_paths=[],
+    )
+    spec_fb = build_launch_spec(e_max, exe, caps_no_proton)
+    assert "/usr/bin/umu-run" in spec_fb.argv
+    assert any("pressure-vessel" in w.lower() for w in spec_fb.warnings)

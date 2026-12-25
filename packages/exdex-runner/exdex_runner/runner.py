@@ -12,8 +12,14 @@ from pathlib import Path
 from exdex_runner.integration import configure_wine_dxvk, harden_prefix_user_dirs
 from exdex_runner.models import AppEntry, SystemCapabilities
 from exdex_runner.paths import ExdexPaths
-
-_SAFE_RUNTIME_SOCKET_PREFIXES: tuple[str, ...] = ("wayland-", "pipewire-", "pulse")
+from exdex_runner.sandbox import (
+    apply_pressure_vessel_sandbox,
+    build_bwrap_args,
+    configure_z_drive,
+    is_subpath,
+    is_unsafe_ro_dir,
+    resolve_wine_launch_target,
+)
 
 
 @dataclass
@@ -31,42 +37,6 @@ class LaunchSpec:
 def _format_dll_overrides(overrides: dict[str, str]) -> str:
     merged = {"winemenubuilder.exe": "d", **overrides}
     return ";".join(f"{dll}={mode}" for dll, mode in merged.items() if dll and mode)
-
-
-def _is_subpath(child: Path, parent: Path) -> bool:
-    try:
-        child.resolve().relative_to(parent.resolve())
-        return True
-    except ValueError:
-        return False
-
-
-def _is_unsafe_ro_dir(directory: Path, prefix_path: Path, runtime_dir: Path | None) -> bool:
-    """Return True if ro-binding *directory* would shadow writable mounts or expose $HOME."""
-    resolved = directory.resolve()
-    home = Path.home().resolve()
-    unsafe_roots = {Path("/").resolve(), Path("/tmp").resolve(), home}
-    if runtime_dir is not None:
-        unsafe_roots.add(runtime_dir.resolve())
-    if resolved in unsafe_roots:
-        return True
-    # Must never ro-bind an ancestor of prefix_path (would shadow writable prefix)
-    if _is_subpath(prefix_path, resolved):
-        return True
-    return False
-
-
-def _bind_safe_runtime_sockets(args: list[str], runtime_dir: Path) -> None:
-    """Bind only Wayland/PipeWire/PulseAudio sockets, never host D-Bus or systemd/private."""
-    if not runtime_dir.is_dir():
-        return
-    try:
-        entries = sorted(runtime_dir.iterdir())
-    except OSError:
-        return
-    for item in entries:
-        if any(item.name.startswith(pref) for pref in _SAFE_RUNTIME_SOCKET_PREFIXES):
-            args.extend(["--bind", str(item), str(item)])
 
 
 def _resolve_wine_sibling_tool(wine_binary: str | None, tool: str) -> str | None:
@@ -91,7 +61,7 @@ def _wine_runner_ro_bind_path(
         return None
     for sys_dir in ("/usr", "/lib", "/lib64", "/bin", "/sbin"):
         sys_path = Path(sys_dir)
-        if sys_path.exists() and _is_subpath(bin_path, sys_path):
+        if sys_path.exists() and is_subpath(bin_path, sys_path):
             return None
     parent = bin_path.parent
     if parent.name == "bin":
@@ -102,94 +72,9 @@ def _wine_runner_ro_bind_path(
             candidate = grandparent
     else:
         candidate = parent
-    if not _is_unsafe_ro_dir(candidate, prefix_path, runtime_dir):
+    if not is_unsafe_ro_dir(candidate, prefix_path, runtime_dir):
         return candidate
     return bin_path
-
-
-def _build_bwrap_prefix(
-    bwrap_bin: str,
-    prefix_path: Path,
-    target_path: Path,
-    sandbox_home: Path,
-    cwd: Path,
-    extra_paths: list[str],
-    die_with_parent: bool = False,
-    wine_binary: str | None = None,
-) -> list[str]:
-    args: list[str] = [bwrap_bin]
-    if die_with_parent:
-        args.append("--die-with-parent")
-    args.extend(["--dev-bind", "/dev", "/dev", "--proc", "/proc"])
-    for sys_dir in ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/sys"):
-        if Path(sys_dir).exists():
-            args.extend(["--ro-bind", sys_dir, sys_dir])
-
-    runtime_dir_str = os.environ.get("XDG_RUNTIME_DIR")
-    runtime_dir = Path(runtime_dir_str) if runtime_dir_str else None
-
-    bound_ro: set[Path] = set()
-    wine_ro = _wine_runner_ro_bind_path(wine_binary, prefix_path, runtime_dir)
-    if wine_ro is not None and wine_ro.exists() and not _is_subpath(wine_ro, prefix_path):
-        args.extend(["--ro-bind", str(wine_ro), str(wine_ro)])
-        bound_ro.add(wine_ro)
-
-    # Bind external target directory (or single file if in /tmp, $HOME, or prefix ancestor) BEFORE writable mounts
-    target_paths_to_expose = [target_path]
-    resolved_target = target_path.resolve()
-    if resolved_target != target_path:
-        target_paths_to_expose.append(resolved_target)
-
-    for tpath in target_paths_to_expose:
-        tdir = tpath.parent
-        if _is_subpath(tdir, prefix_path):
-            continue
-        if _is_unsafe_ro_dir(tdir, prefix_path, runtime_dir):
-            if tpath.exists() and tpath not in bound_ro:
-                args.extend(["--ro-bind", str(tpath), str(tpath)])
-                bound_ro.add(tpath)
-        elif tdir.exists() and tdir not in bound_ro:
-            args.extend(["--ro-bind", str(tdir), str(tdir)])
-            bound_ro.add(tdir)
-
-    # Also expose external working directory RO if distinct and safe
-    if (
-        cwd.exists()
-        and not _is_subpath(cwd, prefix_path)
-        and cwd not in bound_ro
-        and not _is_unsafe_ro_dir(cwd, prefix_path, runtime_dir)
-    ):
-        args.extend(["--ro-bind", str(cwd), str(cwd)])
-        bound_ro.add(cwd)
-
-    # Writable mounts come AFTER ro-binds so they are never shadowed
-    args.extend(["--bind", "/tmp", "/tmp"])
-
-    if runtime_dir is not None:
-        _bind_safe_runtime_sockets(args, runtime_dir)
-
-    xauth_str = os.environ.get("XAUTHORITY")
-    if xauth_str:
-        xauth_path = Path(xauth_str)
-        if xauth_path.is_file():
-            args.extend(["--ro-bind", str(xauth_path), str(xauth_path)])
-
-    args.extend(["--bind", str(prefix_path), str(prefix_path)])
-    if not _is_subpath(sandbox_home, prefix_path):
-        args.extend(["--bind", str(sandbox_home), str(sandbox_home)])
-
-    for extra in extra_paths:
-        extra_path = Path(extra).expanduser()
-        if extra_path.exists():
-            args.extend(["--bind", str(extra_path), str(extra_path)])
-
-    # If target file sits directly inside /tmp, re-apply single-file ro-bind after --bind /tmp
-    for tpath in target_paths_to_expose:
-        if tpath.parent.resolve() == Path("/tmp").resolve() and tpath.exists():
-            args.extend(["--ro-bind", str(tpath), str(tpath)])
-
-    args.extend(["--setenv", "HOME", str(sandbox_home), "--"])
-    return args
 
 
 def build_launch_spec(
@@ -255,6 +140,10 @@ def build_launch_spec(
             "install vkd3d-proton-bin or switch runner to Proton."
         )
 
+    sandbox_cfg = entry.resolved_sandbox_config()
+    runtime_dir_str = env.get("XDG_RUNTIME_DIR")
+    runtime_dir = Path(runtime_dir_str) if runtime_dir_str else None
+
     if effective_runner == "umu":
         umu_bin = capabilities.umu_run or "umu-run"
         discovered_protons = capabilities.resolved_proton_runtimes()
@@ -274,48 +163,129 @@ def build_launch_spec(
             env["PROTON_NO_D3D12"] = "1"
         else:
             env.pop("PROTON_NO_D3D12", None)
-        if entry.sandbox_enabled:
-            # Preserve host XDG_DATA_HOME / XDG_CACHE_HOME so umu-run shares its runtime/Proton cache
-            env.setdefault("XDG_DATA_HOME", str(host_home / ".local" / "share"))
-            env.setdefault("XDG_CACHE_HOME", str(host_home / ".cache"))
-            env["HOME"] = str(sandbox_home)
 
-        if is_msi:
-            core_cmd = [umu_bin, "msiexec", "/i", str(target_path), *entry.extra_args]
+        proton_script = Path(proton_path) / "proton" if proton_path else None
+        can_bypass_pv = (
+            sandbox_cfg.is_enabled
+            and sandbox_cfg.bypass_pressure_vessel
+            and bool(capabilities.bwrap)
+            and proton_script is not None
+            and proton_script.is_file()
+        )
+        if sandbox_cfg.is_enabled and sandbox_cfg.bypass_pressure_vessel and not can_bypass_pv:
+            warnings.append(
+                "Bypass pressure-vessel requested, but local Proton or bwrap was not found; "
+                "falling back to customized pressure-vessel."
+            )
+
+        if can_bypass_pv and proton_script is not None and proton_path is not None and capabilities.bwrap:
+            resolved_target = resolve_wine_launch_target(
+                target_path=target_path,
+                prefix_path=prefix_path,
+                disable_z_drive=sandbox_cfg.disable_z_drive,
+                bwrap_mode=True,
+                runtime_dir=runtime_dir,
+            )
+            env["STEAM_COMPAT_DATA_PATH"] = str(prefix_path)
+            env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(sandbox_home / ".steam")
+            if is_msi:
+                inner_cmd = [str(proton_script), "run", "msiexec", "/i", resolved_target.launch_arg, *entry.extra_args]
+            else:
+                inner_cmd = [str(proton_script), "run", resolved_target.launch_arg, *entry.extra_args]
+            bwrap_prefix = build_bwrap_args(
+                bwrap_bin=capabilities.bwrap,
+                config=sandbox_cfg,
+                prefix_path=prefix_path,
+                target_path=target_path,
+                sandbox_home=sandbox_home,
+                cwd=cwd,
+                die_with_parent=die_with_parent,
+                extra_ro_roots=(Path(proton_path),),
+                stage_ro_bind=resolved_target.stage_ro_bind,
+                runtime_dir=runtime_dir,
+                env=env,
+            )
+            core_cmd = bwrap_prefix + inner_cmd
         else:
-            core_cmd = [umu_bin, str(target_path), *entry.extra_args]
+            resolved_target = resolve_wine_launch_target(
+                target_path=target_path,
+                prefix_path=prefix_path,
+                disable_z_drive=sandbox_cfg.is_enabled and sandbox_cfg.disable_z_drive,
+                bwrap_mode=False,
+                runtime_dir=runtime_dir,
+            )
+            if sandbox_cfg.is_enabled:
+                # Preserve host XDG_DATA_HOME / XDG_CACHE_HOME so umu-run shares its runtime/Proton cache
+                env.setdefault("XDG_DATA_HOME", str(host_home / ".local" / "share"))
+                env.setdefault("XDG_CACHE_HOME", str(host_home / ".cache"))
+                apply_pressure_vessel_sandbox(env, sandbox_cfg, sandbox_home, env_source=env)
+
+            if is_msi:
+                core_cmd = [umu_bin, "msiexec", "/i", resolved_target.launch_arg, *entry.extra_args]
+            else:
+                core_cmd = [umu_bin, resolved_target.launch_arg, *entry.extra_args]
+
+            if sandbox_cfg.is_enabled and not sandbox_cfg.allow_network:
+                if capabilities.unshare:
+                    env["UMU_RUNTIME_UPDATE"] = "0"
+                    core_cmd = [
+                        capabilities.unshare,
+                        "--user",
+                        "--map-current-user",
+                        "--net",
+                        "--",
+                        *core_cmd,
+                    ]
+                else:
+                    warnings.append(
+                        "Network isolation requested on umu-run, but 'unshare' binary was not found."
+                    )
     else:
         wine_bin = entry.wine_binary or capabilities.wine or "wine"
+        use_bwrap = sandbox_cfg.is_enabled and bool(capabilities.bwrap)
+        resolved_target = resolve_wine_launch_target(
+            target_path=target_path,
+            prefix_path=prefix_path,
+            disable_z_drive=sandbox_cfg.is_enabled and sandbox_cfg.disable_z_drive,
+            bwrap_mode=use_bwrap,
+            runtime_dir=runtime_dir,
+        )
         if is_msi:
-            core_cmd = [wine_bin, "msiexec", "/i", str(target_path), *entry.extra_args]
+            core_cmd = [wine_bin, "msiexec", "/i", resolved_target.launch_arg, *entry.extra_args]
         elif entry.virtual_desktop:
             core_cmd = [
                 wine_bin,
                 "explorer",
                 f"/desktop=Exdex,{entry.virtual_desktop}",
-                str(target_path),
+                resolved_target.launch_arg,
                 *entry.extra_args,
             ]
         else:
-            core_cmd = [wine_bin, str(target_path), *entry.extra_args]
+            core_cmd = [wine_bin, resolved_target.launch_arg, *entry.extra_args]
 
-        if entry.sandbox_enabled:
+        if sandbox_cfg.is_enabled:
             if capabilities.bwrap:
+                wine_ro = _wine_runner_ro_bind_path(wine_bin, prefix_path, runtime_dir)
+                extra_ro = (wine_ro,) if wine_ro is not None else ()
                 core_cmd = (
-                    _build_bwrap_prefix(
-                        capabilities.bwrap,
+                    build_bwrap_args(
+                        bwrap_bin=capabilities.bwrap,
+                        config=sandbox_cfg,
                         prefix_path=prefix_path,
                         target_path=target_path,
                         sandbox_home=sandbox_home,
                         cwd=cwd,
-                        extra_paths=entry.sandbox_extra_paths,
                         die_with_parent=die_with_parent,
-                        wine_binary=wine_bin,
+                        extra_ro_roots=extra_ro,
+                        stage_ro_bind=resolved_target.stage_ro_bind,
+                        runtime_dir=runtime_dir,
+                        env=env,
                     )
                     + core_cmd
                 )
             else:
-                env["HOME"] = str(sandbox_home)
+                if sandbox_cfg.isolate_home:
+                    env["HOME"] = str(sandbox_home)
                 warnings.append(
                     "bubblewrap (bwrap) not found; running with isolated HOME only (no mount sandbox)."
                 )
@@ -461,13 +431,14 @@ def launch_app(
     """Launch *target_path* inside *entry*'s prefix, logging output to ``paths.logs_dir``."""
     paths.ensure_dirs()
     prefix_path = Path(entry.prefix_path)
-    _prepare_prefix_dirs(prefix_path, entry.sandbox_enabled)
+    sandbox_cfg = entry.resolved_sandbox_config()
+    _prepare_prefix_dirs(prefix_path, sandbox_cfg.is_enabled and sandbox_cfg.isolate_home)
 
     # Resolve effective runner first so umu->wine fallback gets Wine DXVK/prefix init too
     effective_runner = "wine" if (entry.runner == "umu" and not capabilities.umu_run) else entry.runner
     dxvk_overrides: dict[str, str] = {}
     if effective_runner == "wine":
-        if entry.dxvk or entry.vkd3d or entry.windows_version:
+        if entry.dxvk or entry.vkd3d or entry.windows_version or (sandbox_cfg.is_enabled and sandbox_cfg.disable_z_drive):
             _ensure_wine_prefix_initialized(prefix_path, entry, capabilities)
         dxvk_overrides = configure_wine_dxvk(
             prefix_path,
@@ -475,6 +446,20 @@ def launch_app(
             entry.vkd3d,
             capabilities,
             wine_arch=entry.wine_arch,
+        )
+
+    # Apply Z: drive policy and prepare any ExdexStage mountpoint / staged copy
+    configure_z_drive(prefix_path, sandbox_cfg.is_enabled and sandbox_cfg.disable_z_drive)
+    if sandbox_cfg.is_enabled and sandbox_cfg.disable_z_drive:
+        use_bwrap = (effective_runner == "wine" and bool(capabilities.bwrap)) or (
+            effective_runner == "umu" and sandbox_cfg.bypass_pressure_vessel and bool(capabilities.bwrap)
+        )
+        resolve_wine_launch_target(
+            target_path=target_path,
+            prefix_path=prefix_path,
+            disable_z_drive=True,
+            bwrap_mode=use_bwrap,
+            create_stage_dirs=True,
         )
 
     spec = build_launch_spec(
