@@ -20,7 +20,7 @@ ExdexOS officially ships with **English (`en`)** and **Turkish (`tr`)** as its p
   - **Flatseal-style Sandbox & Lockdown:** 4 ready-made profiles (`Off`, `Low`, `Standard`, `Maximum`) + `Custom`, `Z:` drive removal (`C:\...` path launching & read-only `ExdexStage`), network kill switch (`--unshare-net` / `unshare --net`), minimal `/dev` with full GPU passthrough, private `/tmp`, namespace/capability isolation, customized `pressure-vessel` (`PRESSURE_VESSEL_SHARE_HOME=0`, `PRESSURE_VESSEL_SHARE_PID=0`, RO/RW shares), optional `pressure-vessel` bypass into ExdexOS `bwrap`, and per-folder RO/RW shares.
 - **Track B (`iso/` — Minimal KDE Plasma + `linux-zen` `archiso`):**
   - **Milestone 1 (Live ISO) Verified & Booted (19/19 ISO profile & script tests; 91/91 total tests passing):** Pure-Arch `archiso` v92 profile (`bios.syslinux` + `uefi.grub`), `linux-zen`, Minimal KDE Plasma 6 (Wayland) with SDDM auto-login (`exdex`), official Brave package (`packages/brave-bin/`), ExdexOS branding (logo, banner, `kcm-about-distrorc`, Syslinux splash, and `fastfetch` config), open-source 64-bit/32-bit Mesa/Vulkan + Nouveau, EN/TR precompiled locales & US/Turkish Q keyboard switcher, preinstalled `exdex-runner` v1.0.0 + Wine/`umu-launcher`/gaming stack, `zram-generator`, `scripts/build-iso.sh`, and `scripts/test-iso.sh` (QEMU/KVM).
-  - **Milestone 2 (Part 1 — `[exdexos]` CI & Pacman Repo):** GitHub Actions PR test suite (`.github/workflows/ci.yml`) and automated `[exdexos]` pacman repository publisher (`.github/workflows/build-repo.yml` -> `repo-x86_64` GitHub Release), wired into live `/etc/pacman.conf` (unsigned during v0.1; see **GPG Signing Roadmap** below).
+  - **Milestone 2 (Part 1 — `[exdexos]` CI & GPG-Signed Pacman Repo):** GitHub Actions PR test suite (`.github/workflows/ci.yml`) and automated GPG-signed `[exdexos]` pacman repository publisher (`.github/workflows/build-repo.yml` -> `repo-x86_64` GitHub Release) with `packages/exdexos-keyring/` and `SigLevel = Required DatabaseRequired` enforced in live and installed `/etc/pacman.conf`.
   - **Milestone 2 (Part 2 — Online Calamares Installer):** Calamares `v3.4.3` (`packages/calamares/`) + self-contained `exdex-calamares-config` (`packages/exdex-calamares-config/`) with custom `pacstrap` online installer module, Btrfs subvolumes (`@`, `@home`, `@log`, `@cache`, `@.snapshots`), GRUB + `grub-btrfs` + `snapper` + `snap-pac`, ExdexOS branding + bilingual EN/TR desktop launcher, optional `netinstall` software groups (Gaming & Proton Suite, NVIDIA Open Kernel Driver `nvidia-open-dkms` with automatic `nvidia_drm.modeset=1`, Multimedia, Developer Essentials), and QEMU virtual disk install testing (`scripts/test-iso.sh --disk`).
 
 ## Build & Boot-Test the ExdexOS Live ISO (Track B Milestone 1)
@@ -79,9 +79,16 @@ QT_QPA_PLATFORM=offscreen .venv/bin/pytest -v
 .venv/bin/exdex-run /path/to/setup.exe
 ```
 
-## Security Roadmap: GPG-Signed `[exdexos]` Packages
-During v0.1 rapid development, `[exdexos]` serves packages over HTTPS from GitHub Releases (`repo-x86_64`) without PGP signatures (`SigLevel = Optional TrustAll`). Before public beta, ExdexOS will migrate to full cryptographic package and database signing:
-1. Generate an offline maintainer master GPG key and a dedicated expiring CI signing subkey.
-2. Store the signing subkey in GitHub Actions Secrets and update `.github/workflows/build-repo.yml` to sign every `.pkg.tar.zst` and run `repo-add --sign`, publishing `.sig` assets to `repo-x86_64`.
-3. Ship `packages/exdexos-keyring/` installing ExdexOS trust files and populating `pacman-key`.
-4. Upgrade `[exdexos]` in `/etc/pacman.conf` to `SigLevel = Required DatabaseRequired`.
+## Package Signing & Verification (`[exdexos]`)
+All packages and repository databases published to `[exdexos]` (`repo-x86_64`) are cryptographically signed with GPG and verified by `pacman` using `SigLevel = Required DatabaseRequired`:
+
+- **Key Architecture:** Offline Ed25519 certification-only master key (`ExdexOS Release Signing`, no expiration) + dedicated 2-year expiring Ed25519 CI signing subkey stored in GitHub Actions Secrets (`EXDEXOS_GPG_PRIVATE_KEY` and `EXDEXOS_GPG_PASSPHRASE` with an independent passphrase).
+- **Master Key Fingerprint:** `2668019FE639F35E2754FE79647BDFB2E366AC02`
+- **Keyring Package:** `packages/exdexos-keyring/` installs `/usr/share/pacman/keyrings/exdexos.{gpg,-trusted,-revoked}` and populates `pacman-key --populate exdexos` automatically on the Live ISO and installed systems.
+- **Repository Configuration (`/etc/pacman.conf`):**
+  ```ini
+  [exdexos]
+  SigLevel = Required DatabaseRequired
+  Server = https://github.com/exdexos/ExdexOS/releases/download/repo-x86_64
+  ```
+- **Key Rotation & Revocation:** Rotate the CI signing subkey before expiration, publish updated `exdexos-keyring` releases ahead of expiry, and publish revoked fingerprints in `exdexos-revoked` if a signing key is ever compromised.

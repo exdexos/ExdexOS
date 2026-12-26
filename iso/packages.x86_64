@@ -19,6 +19,7 @@ dosfstools
 ntfs-3g
 exfatprogs
 pacman-mirrorlist
+exdexos-keyring
 arch-install-scripts
 
 # --- 2. Networking, Audio & Hardware ---

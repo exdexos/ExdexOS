@@ -146,6 +146,7 @@ def test_packages_list_valid_and_no_bloat() -> None:
 
     required = {
         "base",
+        "exdexos-keyring",
         "linux-zen",
         "exdex-runner",
         "brave-bin",

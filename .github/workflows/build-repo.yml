@@ -105,12 +105,14 @@ jobs:
       image: archlinux:base-devel
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      EXDEXOS_GPG_PRIVATE_KEY: ${{ secrets.EXDEXOS_GPG_PRIVATE_KEY }}
+      EXDEXOS_GPG_PASSPHRASE: ${{ secrets.EXDEXOS_GPG_PASSPHRASE }}
       RELEASE_TAG: repo-x86_64
       REPO_NAME: exdexos
     steps:
-      - name: Install repo tools (pacman + github-cli)
+      - name: Install repo tools (pacman + gnupg + github-cli)
         run: |
-          pacman -Syu --noconfirm --needed github-cli pacman tar zstd
+          pacman -Syu --noconfirm --needed github-cli gnupg pacman tar zstd
 
       - name: Download newly built package artifacts
         uses: actions/download-artifact@v4
@@ -119,18 +121,73 @@ jobs:
           path: /tmp/new-pkgs
           merge-multiple: true
 
-      - name: Merge with existing release packages, run repo-add, and publish
+      - name: Merge with existing release packages, sign, run repo-add --sign, and publish
         run: |
           set -euo pipefail
+          if [[ -z "${EXDEXOS_GPG_PRIVATE_KEY:-}" || -z "${EXDEXOS_GPG_PASSPHRASE:-}" ]]; then
+            echo "Error: EXDEXOS_GPG_PRIVATE_KEY and EXDEXOS_GPG_PASSPHRASE secrets must be set." >&2
+            exit 1
+          fi
+
+          GNUPGHOME="$(mktemp -d /tmp/exdexos-gnupg.XXXXXX)"
+          chmod 700 "${GNUPGHOME}"
+          export GNUPGHOME
+          cleanup() {
+            gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+            rm -rf "${GNUPGHOME}"
+          }
+          trap cleanup EXIT
+
+          cat > "${GNUPGHOME}/gpg-agent.conf" <<'EOF'
+          allow-preset-passphrase
+          allow-loopback-pinentry
+          default-cache-ttl 3600
+          max-cache-ttl 3600
+          EOF
+          cat > "${GNUPGHOME}/gpg.conf" <<'EOF'
+          batch
+          yes
+          no-tty
+          EOF
+          chmod 600 "${GNUPGHOME}/gpg-agent.conf" "${GNUPGHOME}/gpg.conf"
+
+          gpgconf --launch gpg-agent
+          printf '%s\n' "${EXDEXOS_GPG_PRIVATE_KEY}" | gpg --batch --import
+
+          read -r SIGNING_KEY_FPR SIGNING_KEYGRIP < <(
+            gpg --list-secret-keys --with-colons --with-keygrip | awk -F: '
+              $1=="ssb" && index($12, "s") > 0 { in_ssb=1; next }
+              in_ssb && $1=="fpr" { fpr=$10; next }
+              in_ssb && $1=="grp" { grp=$10; print fpr, grp; exit }
+            '
+          )
+          if [[ -z "${SIGNING_KEY_FPR:-}" || -z "${SIGNING_KEYGRIP:-}" ]]; then
+            echo "Error: Could not find a signing subkey (ssb with capability s) in EXDEXOS_GPG_PRIVATE_KEY." >&2
+            exit 1
+          fi
+
+          printf '%s' "${EXDEXOS_GPG_PASSPHRASE}" | /usr/lib/gnupg/gpg-preset-passphrase --preset "${SIGNING_KEYGRIP}"
+
+          sign_pkg() {
+            local target="$1"
+            gpg --batch --yes --no-armor --detach-sign --use-agent \
+              --local-user "${SIGNING_KEY_FPR}!" \
+              --output "${target}.sig" \
+              "${target}"
+          }
+
           mkdir -p /tmp/existing-pkgs /tmp/repo-staging
 
           # Collect pkgnames rebuilt in this run by reading .PKGINFO from each new archive
           declare -A REBUILT_PKGS=()
           shopt -s nullglob
           for pkgfile in /tmp/new-pkgs/*.pkg.tar.*; do
+            [[ "${pkgfile}" == *.sig ]] && continue
             pkgname="$(tar -xOaf "${pkgfile}" .PKGINFO | awk -F' = ' '$1=="pkgname"{print $2; exit}')"
             REBUILT_PKGS["${pkgname}"]=1
-            cp -f "${pkgfile}" /tmp/repo-staging/
+            staged="/tmp/repo-staging/$(basename "${pkgfile}")"
+            cp -f "${pkgfile}" "${staged}"
+            sign_pkg "${staged}"
           done
 
           # Preserve unchanged packages from the existing rolling release
@@ -143,33 +200,75 @@ jobs:
               --dir /tmp/existing-pkgs || true
 
             for oldfile in /tmp/existing-pkgs/*.pkg.tar.*; do
+              [[ "${oldfile}" == *.sig ]] && continue
               oldname="$(tar -xOaf "${oldfile}" .PKGINFO | awk -F' = ' '$1=="pkgname"{print $2; exit}')"
               if [[ -z "${REBUILT_PKGS[${oldname}]:-}" ]]; then
-                cp -f "${oldfile}" /tmp/repo-staging/
+                staged="/tmp/repo-staging/$(basename "${oldfile}")"
+                cp -f "${oldfile}" "${staged}"
+                if [[ -f "${oldfile}.sig" ]] && gpg --batch --verify "${oldfile}.sig" "${oldfile}" >/dev/null 2>&1; then
+                  cp -f "${oldfile}.sig" "${staged}.sig"
+                else
+                  sign_pkg "${staged}"
+                fi
               fi
             done
           fi
 
-          # Generate pacman repository database
+          # Generate signed pacman repository database
           cd /tmp/repo-staging
-          repo-add "${REPO_NAME}.db.tar.gz" *.pkg.tar.*
+          STAGED_PKGS=()
+          for pkg in *.pkg.tar.*; do
+            [[ "${pkg}" == *.sig ]] && continue
+            STAGED_PKGS+=("${pkg}")
+          done
+          if [[ ${#STAGED_PKGS[@]} -eq 0 ]]; then
+            echo "Error: No staged package archives found in /tmp/repo-staging." >&2
+            exit 1
+          fi
 
-          # GitHub Releases does not support symlinks: replace .db/.files symlinks with real copies
-          rm -f "${REPO_NAME}.db" "${REPO_NAME}.files"
+          repo-add --sign --key "${SIGNING_KEY_FPR}" "${REPO_NAME}.db.tar.gz" "${STAGED_PKGS[@]}"
+
+          # GitHub Releases does not support symlinks: replace .db/.files and .sig symlinks with real copies
+          rm -f "${REPO_NAME}.db" "${REPO_NAME}.db.sig" "${REPO_NAME}.files" "${REPO_NAME}.files.sig"
           cp -f "${REPO_NAME}.db.tar.gz" "${REPO_NAME}.db"
+          cp -f "${REPO_NAME}.db.tar.gz.sig" "${REPO_NAME}.db.sig"
           cp -f "${REPO_NAME}.files.tar.gz" "${REPO_NAME}.files"
+          cp -f "${REPO_NAME}.files.tar.gz.sig" "${REPO_NAME}.files.sig"
+
+          # Verify every package signature, database signature, and embedded %PGPSIG% before publishing
+          for pkg in "${STAGED_PKGS[@]}"; do
+            gpg --batch --verify "${pkg}.sig" "${pkg}"
+          done
+          gpg --batch --verify "${REPO_NAME}.db.sig" "${REPO_NAME}.db"
+          gpg --batch --verify "${REPO_NAME}.db.tar.gz.sig" "${REPO_NAME}.db.tar.gz"
+          gpg --batch --verify "${REPO_NAME}.files.sig" "${REPO_NAME}.files"
+          gpg --batch --verify "${REPO_NAME}.files.tar.gz.sig" "${REPO_NAME}.files.tar.gz"
+
+          mapfile -t DESC_ENTRIES < <(tar -tzf "${REPO_NAME}.db.tar.gz" | awk -F/ 'NF==2 && $2=="desc" {print $0}')
+          if [[ ${#DESC_ENTRIES[@]} -eq 0 ]]; then
+            echo "Error: No desc entries found in ${REPO_NAME}.db.tar.gz" >&2
+            exit 1
+          fi
+          for desc_entry in "${DESC_ENTRIES[@]}"; do
+            desc_text="$(tar -xOzf "${REPO_NAME}.db.tar.gz" "${desc_entry}")"
+            if ! grep -qx '%PGPSIG%' <<< "${desc_text}"; then
+              echo "Error: Missing %PGPSIG% in ${desc_entry}" >&2
+              exit 1
+            fi
+          done
 
           ls -lh /tmp/repo-staging/
 
           RELEASE_NOTES=$(cat <<'EOF'
-          Rolling Arch Linux `x86_64` pacman repository for **ExdexOS** (automated via GitHub Actions).
+          Rolling Arch Linux `x86_64` pacman repository for **ExdexOS** (automated and GPG-signed via GitHub Actions).
 
-          > **Note:** Packages are currently unsigned during v0.1 (`SigLevel = Optional TrustAll`). See the **Security Roadmap** in `README.md` for the upcoming GPG signing & `exdexos-keyring` milestone.
+          - **Keyring package:** `exdexos-keyring`
+          - **Master key fingerprint:** `2668019FE639F35E2754FE79647BDFB2E366AC02` (`ExdexOS Release Signing`)
 
           ### `/etc/pacman.conf`
           ```ini
           [exdexos]
-          SigLevel = Optional TrustAll
+          SigLevel = Required DatabaseRequired
           Server = https://github.com/exdexos/ExdexOS/releases/download/repo-x86_64
           ```
           EOF

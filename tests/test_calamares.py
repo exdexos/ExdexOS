@@ -363,7 +363,8 @@ def test_pacman_online_conf_has_pure_arch_and_exdexos() -> None:
     assert "[extra]" in conf
     assert "[multilib]" in conf
     assert "[exdexos]" in conf
-    assert "SigLevel = Optional TrustAll" in conf
+    assert "SigLevel = Required DatabaseRequired" in conf
+    assert "TrustAll" not in conf
     assert f"Server = {REPO_URL}" in conf
     assert "file://" not in conf.lower()
     assert "cachyos" not in conf.lower()
@@ -449,6 +450,7 @@ def test_partition_mount_grub_bootloader_and_services_configs() -> None:
 def test_pacstrap_and_netinstall_packages_exist_and_are_disjoint() -> None:
     pacstrap_cfg = _load_yaml(MODULES_DIR / "pacstrap.conf")
     base_pkgs = pacstrap_cfg["basePackages"]
+    assert "exdexos-keyring" in base_pkgs
     assert len(base_pkgs) == len(set(base_pkgs)), "Duplicate packages in pacstrap.conf"
 
     netinstall_cfg = _load_yaml(MODULES_DIR / "netinstall.conf")

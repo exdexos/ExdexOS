@@ -1,0 +1,27 @@
+# Maintainer: ExdexOS Team
+pkgname=exdexos-keyring
+pkgver=20261226
+pkgrel=1
+pkgdesc="ExdexOS PGP keyring"
+arch=('any')
+url="https://github.com/exdexos/ExdexOS"
+license=('GPL-3.0-or-later')
+depends=('pacman')
+install="${pkgname}.install"
+source=(
+  'exdexos.gpg'
+  'exdexos-trusted'
+  'exdexos-revoked'
+)
+sha256sums=(
+  '3777de226f4d599e0ee21c6575f5fb0cf6667d8d65c0cf07de8f1aaad19c8e0c'
+  '45da2c116c713e83d719c05b6cfc8d9c43ace5d641a67675e1b8358d38e14607'
+  'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+)
+
+package() {
+  install -dm755 "${pkgdir}/usr/share/pacman/keyrings"
+  install -Dm644 "${srcdir}/exdexos.gpg" "${pkgdir}/usr/share/pacman/keyrings/exdexos.gpg"
+  install -Dm644 "${srcdir}/exdexos-trusted" "${pkgdir}/usr/share/pacman/keyrings/exdexos-trusted"
+  install -Dm644 "${srcdir}/exdexos-revoked" "${pkgdir}/usr/share/pacman/keyrings/exdexos-revoked"
+}
