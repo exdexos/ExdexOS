@@ -226,7 +226,7 @@ jobs:
             exit 1
           fi
 
-          repo-add --sign --key "${SIGNING_KEY_FPR}" "${REPO_NAME}.db.tar.gz" "${STAGED_PKGS[@]}"
+          repo-add --include-sigs --sign --key "${SIGNING_KEY_FPR}" "${REPO_NAME}.db.tar.gz" "${STAGED_PKGS[@]}"
 
           # GitHub Releases does not support symlinks: replace .db/.files and .sig symlinks with real copies
           rm -f "${REPO_NAME}.db" "${REPO_NAME}.db.sig" "${REPO_NAME}.files" "${REPO_NAME}.files.sig"

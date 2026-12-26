@@ -49,7 +49,7 @@ def test_build_repo_workflow_publishes_signed_pacman_repo_to_github_releases() -
     assert "gpg-preset-passphrase" in text
     assert "--no-armor --detach-sign" in text
     assert "REPO_NAME: exdexos" in text
-    assert "repo-add --sign --key" in text
+    assert "repo-add --include-sigs --sign --key" in text
     assert "${REPO_NAME}.db.tar.gz" in text
     assert '== *.sig' in text
     # Must materialize real .db, .db.sig, .files, .files.sig copies (GitHub Releases does not support symlinks)
