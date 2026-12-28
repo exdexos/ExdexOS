@@ -744,6 +744,10 @@ def test_postinstall_script_syntax_and_behavior(tmp_path: Path) -> None:
     run_res = subprocess.run([str(POSTINSTALL_SCRIPT), str(target)], env=env, capture_output=True, text=True)
     assert run_res.returncode == 0, run_res.stdout + run_res.stderr
 
+    conf = Path("etc/environment.d/60-exdex-editor.conf")
+    assert (target / conf).read_bytes() == (ISO_DIR / "airootfs" / conf).read_bytes()
+    assert set((target / conf).read_text().splitlines()) == {"EDITOR=/usr/bin/giga", "VISUAL=/usr/bin/giga"}
+
     # Verify os-release, branding, mimeapps, fastfetch, kcm-about-distrorc, zram, sddm, kxkbrc, flathub
     os_rel = (target / "usr" / "lib" / "os-release").read_text(encoding="utf-8")
     assert 'NAME="ExdexOS"' in os_rel
@@ -974,3 +978,11 @@ def test_zsh_accounts():
     assert "root:/root:/bin/bash" in (root / "etc/passwd").read_text()
     assert (root / "home/exdex/.zshrc").read_bytes() == (REPO_ROOT / "packages/exdex-zsh/zshrc").read_bytes()
     assert '["/home/exdex/.zshrc"]="1000:1000:644"' in (ISO_DIR / "profiledef.sh").read_text()
+
+
+def test_giga_default():
+    assert "giga" in _default_packages()
+    assert (REPO_ROOT / "packages/giga/PKGBUILD").is_file()
+    zshrc = (REPO_ROOT / "packages/exdex-zsh/zshrc").read_text()
+    for key in ("EDITOR", "VISUAL"):
+        assert f"{key}=${{{key}:-/usr/bin/giga}}" in zshrc

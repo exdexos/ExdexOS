@@ -38,3 +38,4 @@ docs/
 .vscode/
 .idea/
 packages/exdex-zsh/powerlevel10k-*.tar.gz
+packages/giga/giga-*.tar.gz

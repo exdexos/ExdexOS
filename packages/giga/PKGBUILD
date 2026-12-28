@@ -1,0 +1,35 @@
+# Maintainer: Polieq <https://github.com/Polieq/giga>
+pkgname=giga
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Lightweight, Nano-inspired terminal text editor for Linux'
+arch=('x86_64')
+url='https://github.com/Polieq/giga'
+license=('MIT')
+depends=('glibc' 'libgcc')
+optdepends=('wl-clipboard: clipboard support on Wayland')
+makedepends=('cargo')
+_commit=f63720f9a37df204e245082651b71fafb61daaf5
+source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('9cf2ed34505a6607bbf8f2de842a46acb3b6b18c151dff207c054a9d710673b7')
+
+prepare() {
+    cd "$pkgname-$_commit"
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd "$pkgname-$_commit"
+    cargo build --release --frozen --target "$CARCH-unknown-linux-gnu"
+}
+
+check() {
+    cd "$pkgname-$_commit"
+    cargo test --release --frozen --target "$CARCH-unknown-linux-gnu"
+}
+
+package() {
+    cd "$pkgname-$_commit"
+    install -Dm755 "target/$CARCH-unknown-linux-gnu/release/giga" "$pkgdir/usr/bin/giga"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/giga/LICENSE"
+}

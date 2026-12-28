@@ -1,6 +1,6 @@
 pkgname=exdex-zsh
 pkgver=1.20.0
-pkgrel=1
+pkgrel=2
 pkgdesc="ExdexOS offline Zsh prompt with Powerlevel10k"
 arch=('any')
 url="https://github.com/romkatv/powerlevel10k"

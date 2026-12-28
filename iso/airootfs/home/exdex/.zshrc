@@ -1,4 +1,5 @@
 # ExdexOS interactive shell
+export EDITOR=${EDITOR:-/usr/bin/giga} VISUAL=${VISUAL:-/usr/bin/giga}
 bindkey -e
 HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
 HISTSIZE=20000

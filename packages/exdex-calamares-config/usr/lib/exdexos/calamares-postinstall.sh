@@ -58,6 +58,7 @@ install -Dm644 "${ASSETS_DIR}/ExdexOS-Banner.svg" "${TARGET_ROOT}/usr/share/exde
 install -Dm644 "${ASSETS_DIR}/fastfetch-logo.txt" "${TARGET_ROOT}/usr/share/exdexos/branding/fastfetch-logo.txt"
 
 # 3. System desktop defaults (MIME, fastfetch, About This System, zram, SDDM Breeze theme)
+install -Dm644 "${ASSETS_DIR}/60-exdex-editor.conf" "${TARGET_ROOT}/etc/environment.d/60-exdex-editor.conf"
 install -Dm644 "${ASSETS_DIR}/mimeapps.list" "${TARGET_ROOT}/etc/xdg/mimeapps.list"
 install -Dm644 "${ASSETS_DIR}/fastfetch-config.jsonc" "${TARGET_ROOT}/etc/xdg/fastfetch/config.jsonc"
 install -Dm644 "${ASSETS_DIR}/kcm-about-distrorc" "${TARGET_ROOT}/etc/xdg/kcm-about-distrorc"
