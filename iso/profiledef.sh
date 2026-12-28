@@ -22,6 +22,7 @@ file_permissions=(
   ["/etc/sudoers.d/10-exdex-live"]="0:0:440"
   ["/root"]="0:0:750"
   ["/home/exdex"]="1000:1000:755"
+  ["/home/exdex/.zshrc"]="1000:1000:644"
   ["/home/exdex/.config"]="1000:1000:755"
   ["/home/exdex/.config/kxkbrc"]="1000:1000:644"
   ["/home/exdex/.config/mimeapps.list"]="1000:1000:644"

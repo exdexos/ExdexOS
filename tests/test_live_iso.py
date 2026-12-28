@@ -234,7 +234,7 @@ def test_airootfs_live_user_auth_and_sddm() -> None:
 
     passwd = (airootfs / "etc" / "passwd").read_text(encoding="utf-8")
     assert "exdex:x:1000:1000:" in passwd
-    assert ":/home/exdex:/bin/bash" in passwd
+    assert ":/home/exdex:/usr/bin/zsh" in passwd
 
     shadow = (airootfs / "etc" / "shadow").read_text(encoding="utf-8")
     exdex_shadow = [line for line in shadow.splitlines() if line.startswith("exdex:")]

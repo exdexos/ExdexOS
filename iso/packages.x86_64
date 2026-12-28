@@ -125,6 +125,7 @@ lib32-sqlite
 calamares
 exdex-calamares-config
 fastfetch
+exdex-zsh
 exdex-scheduler
 git
 nano

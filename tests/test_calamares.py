@@ -965,3 +965,12 @@ def test_lavd_defaults():
         MODULES_DIR / "services-systemd.conf")["units"]
     conf = REPO_ROOT / "packages/exdex-scheduler/lavd.conf"
     assert "Environment=SCX_SCHEDULER_OVERRIDE=scx_lavd" in conf.read_text()
+
+
+def test_zsh_accounts():
+    assert "exdex-zsh" in _default_packages()
+    assert _load_yaml(MODULES_DIR / "users.conf")["userShell"] == "/usr/bin/zsh"
+    root = ISO_DIR / "airootfs"
+    assert "root:/root:/bin/bash" in (root / "etc/passwd").read_text()
+    assert (root / "home/exdex/.zshrc").read_bytes() == (REPO_ROOT / "packages/exdex-zsh/zshrc").read_bytes()
+    assert '["/home/exdex/.zshrc"]="1000:1000:644"' in (ISO_DIR / "profiledef.sh").read_text()

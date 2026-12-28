@@ -37,3 +37,4 @@ docs/
 *.swo
 .vscode/
 .idea/
+packages/exdex-zsh/powerlevel10k-*.tar.gz

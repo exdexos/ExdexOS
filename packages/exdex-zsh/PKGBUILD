@@ -1,0 +1,20 @@
+pkgname=exdex-zsh
+pkgver=1.20.0
+pkgrel=1
+pkgdesc="ExdexOS offline Zsh prompt with Powerlevel10k"
+arch=('any')
+url="https://github.com/romkatv/powerlevel10k"
+license=('MIT')
+depends=('zsh' 'git')
+source=("powerlevel10k-$pkgver.tar.gz::https://codeload.github.com/romkatv/powerlevel10k/tar.gz/refs/tags/v$pkgver")
+sha256sums=('d8187d44b697b3a37a8c4896678b4380e717cbf2850179529358348780a2d3d7')
+
+package() {
+  local dest="$pkgdir/usr/share/$pkgname"
+  install -Dm644 "$startdir/zshrc" "$pkgdir/etc/skel/.zshrc"
+  install -Dm644 "$startdir/p10k.zsh" "$dest/p10k.zsh"
+  cd "powerlevel10k-$pkgver"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 powerlevel10k.zsh-theme "$dest/powerlevel10k/powerlevel10k.zsh-theme"
+  install -Dm644 internal/*.zsh -t "$dest/powerlevel10k/internal"
+}
