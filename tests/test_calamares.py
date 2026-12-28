@@ -949,3 +949,19 @@ def test_runner_mime_parity():
         defaults = section(folder / "mimeapps.list", "Default Applications")
         assert all(defaults[t] == "exdex-runner.desktop" for t in expected)
         assert defaults["x-scheme-handler/https"] == "brave-browser.desktop"
+
+
+def _default_packages():
+    live = set((ISO_DIR / "packages.x86_64").read_text().splitlines())
+    base = set(_load_yaml(MODULES_DIR / "pacstrap.conf")["basePackages"])
+    return live & base
+
+
+def test_lavd_defaults():
+    assert "exdex-scheduler" in _default_packages()
+    link = ISO_DIR / "airootfs/etc/systemd/system/multi-user.target.wants/scx.service"
+    assert link.readlink() == Path("/usr/lib/systemd/system/scx.service")
+    assert {"name": "scx", "action": "enable", "mandatory": False} in _load_yaml(
+        MODULES_DIR / "services-systemd.conf")["units"]
+    conf = REPO_ROOT / "packages/exdex-scheduler/lavd.conf"
+    assert "Environment=SCX_SCHEDULER_OVERRIDE=scx_lavd" in conf.read_text()

@@ -1,0 +1,12 @@
+pkgname=exdex-scheduler
+pkgver=1
+pkgrel=1
+pkgdesc="ExdexOS LAVD scheduler default"
+arch=('any')
+url="https://github.com/exdexos/ExdexOS"
+license=('MIT')
+depends=('scx-scheds')
+
+package() {
+  install -Dm644 "$startdir/lavd.conf" "$pkgdir/usr/lib/systemd/system/scx.service.d/20-exdex.conf"
+}
