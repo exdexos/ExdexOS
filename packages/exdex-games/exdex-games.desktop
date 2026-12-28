@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install Game Launchers
+Name[tr]=Oyun Başlatıcılarını Kur
+Comment=Download Steam, Heroic, Faugus and Lutris from Flathub
+Comment[tr]=Steam, Heroic, Faugus ve Lutris'i Flathub üzerinden indir
+Icon=applications-games
+Exec=/usr/bin/exdex-games
+Terminal=true
+Categories=Game;

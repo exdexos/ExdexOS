@@ -1,0 +1,13 @@
+pkgname=exdex-games
+pkgver=1
+pkgrel=1
+pkgdesc="Optional Steam, Heroic, Faugus and Lutris setup for ExdexOS"
+arch=('any')
+url="https://github.com/exdexos/ExdexOS"
+license=('MIT')
+depends=('bash' 'flatpak')
+
+package() {
+  install -Dm755 "$startdir/exdex-games" "$pkgdir/usr/bin/exdex-games"
+  install -Dm644 "$startdir/exdex-games.desktop" "$pkgdir/usr/share/applications/exdex-games.desktop"
+}

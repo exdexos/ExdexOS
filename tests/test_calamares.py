@@ -457,7 +457,7 @@ def test_pacstrap_and_netinstall_packages_exist_and_are_disjoint() -> None:
     assert netinstall_cfg["groupsUrl"] == "file:///etc/calamares/netinstall-groups.yaml"
 
     groups = _load_yaml(ETC_CALAMARES / "netinstall-groups.yaml")
-    assert isinstance(groups, list) and len(groups) == 3
+    assert isinstance(groups, list) and len(groups) == 4
 
     # Verify expected groups & default selections
     gaming_group = next(g for g in groups if "Gaming" in g["name"])
@@ -465,6 +465,11 @@ def test_pacstrap_and_netinstall_packages_exist_and_are_disjoint() -> None:
     dev_group = next(g for g in groups if "Developer" in g["name"])
 
     assert gaming_group["selected"] is True
+    bundle = next(g for g in groups if g["name"] == "Game Launchers / Oyun Başlatıcıları")
+    assert bundle["selected"] is False and bundle["packages"] == ["exdex-games"]
+    live = set((ISO_DIR / "packages.x86_64").read_text().splitlines())
+    assert not {"exdex-games", "steam", "lutris", "heroic-games-launcher", "faugus-launcher"} & (live | set(base_pkgs))
+    assert "exdex-runner" in live & set(base_pkgs)
     assert media_group["selected"] is False
     assert dev_group["selected"] is False
 

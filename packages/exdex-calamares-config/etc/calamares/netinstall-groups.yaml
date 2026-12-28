@@ -41,3 +41,9 @@
     - python
     - vim
     - openssh
+
+- name: "Game Launchers / Oyun Başlatıcıları"
+  description: "After login, open Install Game Launchers to download Steam, Heroic, Faugus and Lutris. / Oturum açtıktan sonra Steam, Heroic, Faugus ve Lutris'i indirmek için Oyun Başlatıcılarını Kur'u açın."
+  selected: false
+  packages:
+    - exdex-games

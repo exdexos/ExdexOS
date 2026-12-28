@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -eu
+
+message() {
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in
+        tr*) printf '%s\n' "$2" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+finish() {
+    if [[ -t 0 ]]; then
+        message "Press Enter to close." "Kapatmak için Enter tuşuna basın."
+        read -r || true
+    fi
+}
+trap finish EXIT
+
+apps=(com.valvesoftware.Steam com.heroicgameslauncher.hgl io.github.Faugus.faugus-launcher net.lutris.Lutris)
+missing=()
+for app in "${apps[@]}"; do
+    if flatpak info --user "$app" >/dev/null 2>&1 || flatpak info --system "$app" >/dev/null 2>&1; then
+        continue
+    fi
+    missing+=("$app")
+done
+
+if (( ${#missing[@]} )); then
+    flatpak remote-add --user --if-not-exists --from flathub /etc/flatpak/remotes.d/flathub.flatpakrepo
+fi
+
+status=0
+for app in "${missing[@]}"; do
+    if ! flatpak install --user -y flathub "$app"; then
+        message "Could not install $app. Run again to retry." "$app kurulamadı. Tekrar denemek için yeniden çalıştırın." >&2
+        status=1
+    fi
+done
+if (( status == 0 )); then
+    message "Game launchers are ready." "Oyun başlatıcıları hazır."
+fi
+exit "$status"

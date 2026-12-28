@@ -92,3 +92,17 @@ All packages and repository databases published to `[exdexos]` (`repo-x86_64`) a
   Server = https://github.com/exdexos/ExdexOS/releases/download/repo-x86_64
   ```
 - **Key Rotation & Revocation:** Rotate the CI signing subkey before expiration, publish updated `exdexos-keyring` releases ahead of expiry, and publish revoked fingerprints in `exdexos-revoked` if a signing key is ever compromised.
+
+## Desktop defaults
+
+Fresh live and installed sessions use Exdex Night for Plasma, Zsh with an offline Powerlevel10k prompt, and Giga for terminal editing. The system selects scx_lavd where sched_ext is available. Dolphin sends Windows executables and MSI installers to Exdex Runner.
+
+## Optional game launchers
+
+Select **Game Launchers** in Calamares or install the setup tool with `sudo pacman -S exdex-games`. Open **Install Game Launchers** from the application menu while online, or run `exdex-games` as your regular user. This downloads Steam, Heroic, Faugus and Lutris from Flathub for your account. Run it again to retry interrupted downloads. Existing user and system installations are skipped.
+
+Remove the setup tool with `sudo pacman -R exdex-games`. To remove launchers installed for your account, pass the desired IDs to `flatpak uninstall --user`. The four IDs are `com.valvesoftware.Steam`, `com.heroicgameslauncher.hgl`, `io.github.Faugus.faugus-launcher` and `net.lutris.Lutris`.
+
+### İsteğe bağlı oyun başlatıcıları
+
+Calamares'te **Oyun Başlatıcıları** seçeneğini işaretleyin veya `sudo pacman -S exdex-games` komutunu kullanın. İnternete bağlıyken **Oyun Başlatıcılarını Kur** uygulamasını açın. Yarım kalan indirmeleri tamamlamak için uygulamayı tekrar çalıştırın. `sudo pacman -R exdex-games` yalnızca kurulum aracını kaldırır. Hesabınıza kurulan uygulamaları kaldırmak için `flatpak uninstall --user` komutuna yukarıdaki uygulama kimliklerini ekleyin.
