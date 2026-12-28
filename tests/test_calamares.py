@@ -986,3 +986,16 @@ def test_giga_default():
     zshrc = (REPO_ROOT / "packages/exdex-zsh/zshrc").read_text()
     for key in ("EDITOR", "VISUAL"):
         assert f"{key}=${{{key}:-/usr/bin/giga}}" in zshrc
+
+
+def test_night_layout():
+    theme = REPO_ROOT / "packages/exdex-plasma"
+    assert "exdex-plasma" in _default_packages()
+    plugin = json.loads((theme / "metadata.json").read_text())["KPlugin"]
+    assert plugin["Id"] == "org.exdex.night.desktop" and plugin["Name[tr]"]
+    assert "LookAndFeelPackage=org.exdex.night.desktop" in (theme / "kdeglobals").read_text()
+    layout = (theme / "org.kde.plasma.desktop-layout.js").read_text()
+    assert layout.count("new Panel") == 1 and 'location = "bottom"' in layout
+    assert "panels().length" in layout and "org.kde.plasma.icontasks" in layout
+    assert "steam.desktop" not in layout and "night.png" in layout
+    assert (theme / "night.png").read_bytes().startswith(b"\x89PNG")

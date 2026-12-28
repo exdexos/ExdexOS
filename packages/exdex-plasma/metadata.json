@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Id": "org.exdex.night.desktop",
+        "Name": "Exdex Night",
+        "Name[tr]": "Exdex Gece",
+        "Description": "A dark Plasma desktop with a centered taskbar",
+        "Description[tr]": "Ortalanmış görev çubuğuna sahip koyu Plasma masaüstü",
+        "License": "MIT",
+        "Version": "1"
+    }
+}

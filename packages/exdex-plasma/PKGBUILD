@@ -1,0 +1,20 @@
+pkgname=exdex-plasma
+pkgver=1
+pkgrel=1
+pkgdesc="Exdex Night desktop layout and wallpaper for Plasma 6"
+arch=('any')
+url="https://github.com/exdexos/ExdexOS"
+license=('MIT')
+backup=('etc/xdg/kdeglobals')
+
+package() {
+  depends=('plasma-desktop' 'plasma-workspace' 'breeze')
+  local theme="$pkgdir/usr/share/plasma/look-and-feel/org.exdex.night.desktop"
+  cd "$startdir"
+  install -Dm644 metadata.json "$theme/metadata.json"
+  install -Dm644 defaults "$theme/contents/defaults"
+  install -Dm644 org.kde.plasma.desktop-layout.js -t "$theme/contents/layouts"
+  install -Dm644 kdeglobals "$pkgdir/etc/xdg/kdeglobals"
+  install -Dm644 night.png "$pkgdir/usr/share/wallpapers/ExdexNight/night.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

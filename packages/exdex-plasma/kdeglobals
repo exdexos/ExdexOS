@@ -1,0 +1,9 @@
+[KDE]
+LookAndFeelPackage=org.exdex.night.desktop
+widgetStyle=Breeze
+
+[General]
+ColorScheme=BreezeDark
+
+[Icons]
+Theme=breeze-dark
