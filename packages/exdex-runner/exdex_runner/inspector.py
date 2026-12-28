@@ -210,6 +210,8 @@ def inspect_binary(path: Path | str) -> InspectionResult:
     pe: pefile.PE | None = None
     try:
         pe = pefile.PE(str(target), fast_load=False)
+        if pe.is_dll():
+            return InspectionResult(is_valid_windows_binary=False, app_name=app_name)
         machine = pe.FILE_HEADER.Machine
         if machine == 0x8664:
             arch = "x64"

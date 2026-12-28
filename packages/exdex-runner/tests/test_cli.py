@@ -404,3 +404,24 @@ def test_file_association_inputs(monkeypatch, tmp_path):
         else:
             dialog.assert_not_called()
     assert "application/x-msdownload" in WINDOWS_MIME_TYPES
+
+
+def test_registered_exe_replaced_by_dll(monkeypatch, tmp_path, capsys):
+    from unittest.mock import Mock
+
+    paths = _env_paths(monkeypatch, tmp_path)
+    registry = AppRegistry(paths)
+    registry.save_settings(GlobalSettings(language="tr"))
+    path = tmp_path / "Setup.EXE"
+    dll = bytearray(_build_minimal_pe())
+    dll[0x80 + 4 + 19] |= 0x20  # IMAGE_FILE_DLL in COFF Characteristics
+    path.write_bytes(dll)
+    registry.upsert_app(AppEntry(id="replaced", name="Setup", source_path=str(path),
+                                 prefix_path=str(paths.prefixes_dir / "replaced")))
+    launch = Mock()
+    monkeypatch.setattr("exdex_runner.cli.launch_app", launch)
+    monkeypatch.setattr("exdex_runner.cli.detect_capabilities", SystemCapabilities)
+    assert main_run([str(path)]) == 1
+    launch.assert_not_called()
+    assert "geçerli" in capsys.readouterr().err
+    assert main_run(["--inspect", str(path)]) == 1

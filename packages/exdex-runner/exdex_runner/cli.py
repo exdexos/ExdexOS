@@ -670,16 +670,13 @@ def main_run(argv: list[str] | None = None) -> int:
         print(f"exdex-run: file not found: {file_path}", file=sys.stderr)
         return 1
 
-    if file_path.suffix.lower() not in {".exe", ".msi"}:
-        print(f"exdex-run: expected an .exe or .msi file: {file_path}", file=sys.stderr)
+    # A registered path can be replaced between launches.
+    inspection = inspect_binary(file_path) if file_path.suffix.lower() in {".exe", ".msi"} else None
+    if inspection is None or not inspection.is_valid_windows_binary:
+        print(t("cli.invalid_binary", path=file_path), file=sys.stderr)
         return 1
 
-    # Explicit target-prefix execution / installation
     if args.target_prefix:
-        inspection = inspect_binary(file_path)
-        if not inspection.is_valid_windows_binary:
-            print(f"exdex-run: not a valid Windows .exe/.msi binary: {file_path}", file=sys.stderr)
-            return 1
         decision = PromptDecision(
             action="install",
             app_name=inspection.app_name or file_path.stem,
@@ -706,11 +703,6 @@ def main_run(argv: list[str] | None = None) -> int:
             return 0
         launch_app(resolved, file_path, paths, capabilities, wait=False)
         return 0
-
-    inspection = inspect_binary(file_path)
-    if not inspection.is_valid_windows_binary:
-        print(f"exdex-run: not a valid Windows .exe/.msi binary: {file_path}", file=sys.stderr)
-        return 1
 
     # Auto-install mode for detected installers
     if inspection.classification == "installer" and settings.auto_install_detected:

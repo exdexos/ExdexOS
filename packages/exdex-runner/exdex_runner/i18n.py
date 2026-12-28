@@ -225,6 +225,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "manager.add_exe_dialog": "Select Windows .exe or .msi",
         "manager.processing_app": "Processing {name}... syncing menu shortcuts when done.",
         # CLI interactive picker
+        "cli.invalid_binary": "exdex-run: not a valid Windows .exe/.msi binary: {path}",
         "cli.pick_exe_title": "Select Main Executable - {name}",
         "cli.pick_exe_prompt": "No Start Menu shortcut was created. Pick the main executable to register:",
         # Auto-dependencies
@@ -544,6 +545,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "manager.add_exe_dialog": "Windows .exe veya .msi Seç",
         "manager.processing_app": "{name} işleniyor... bitince menü kısayolları eşitlenecek.",
         # CLI interactive picker
+        "cli.invalid_binary": "exdex-run: geçerli bir Windows .exe/.msi dosyası değil: {path}",
         "cli.pick_exe_title": "Ana Çalıştırılabilir Seç - {name}",
         "cli.pick_exe_prompt": "Başlat Menüsü kısayolu oluşturulmadı. Kaydedilecek ana çalıştırılabilir dosyayı seçin:",
         # Auto-dependencies
