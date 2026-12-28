@@ -929,3 +929,23 @@ def test_test_iso_disk_and_disk_size_dry_run(tmp_path: Path) -> None:
         assert res3.returncode == 0, res3.stdout + res3.stderr
         assert created_disk.is_file(), "Expected test-iso.sh to auto-create missing QCOW2 disk"
         assert "virtio-blk-pci" in res3.stdout
+
+
+def test_runner_mime_parity():
+    from configparser import ConfigParser
+
+    def section(path, key):
+        parser = ConfigParser(interpolation=None)
+        parser.read(path)
+        return parser[key]
+
+    entry = section(REPO_ROOT / "packages/exdex-runner/data/exdex-runner.desktop", "Desktop Entry")
+    expected = {"application/x-msdownload", "application/x-ms-dos-executable",
+                "application/vnd.microsoft.portable-executable", "application/x-msdos-program", "application/x-msi"}
+    assert set(entry["MimeType"].strip(";").split(";")) == expected
+    assert entry["Exec"] == "/usr/bin/exdex-run %f"
+    root = ISO_DIR / "airootfs"
+    for folder in (root / "etc/xdg", root / "etc/skel/.config", root / "home/exdex/.config", INSTALLER_ASSETS_DIR):
+        defaults = section(folder / "mimeapps.list", "Default Applications")
+        assert all(defaults[t] == "exdex-runner.desktop" for t in expected)
+        assert defaults["x-scheme-handler/https"] == "brave-browser.desktop"

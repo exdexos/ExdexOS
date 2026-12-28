@@ -375,3 +375,32 @@ def test_post_install_auto_safe_scans_installed_target_not_installer(monkeypatch
     assert scanned_paths[0].name == "MyGame.exe"
     assert installed_verbs == ["vcrun2022"]
     assert "vcrun2022" in entry.installed_deps
+
+
+def test_file_association_inputs(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from exdex_runner.integration import WINDOWS_MIME_TYPES
+
+    _env_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr("exdex_runner.cli.detect_capabilities", lambda: SystemCapabilities(wine="/usr/bin/wine"))
+    folder = tmp_path / "Çalışma Alanı"
+    folder.mkdir()
+    for name, action in [("App.EXE", "run_standalone"), ("Setup.EXE", "install"),
+                         ("Cancel.exe", "cancel"), ("Library.dll", "reject")]:
+        path = folder / name
+        path.write_bytes(_build_minimal_pe(overlay=b"Inno Setup Setup Data" if action == "install" else b""))
+        dialog = Mock()
+        dialog.return_value.exec.return_value = int(action != "cancel")
+        dialog.return_value.decision.return_value = PromptDecision(action, name, "desktop", add_to_menu=False)
+        run, install = Mock(return_value=0), Mock()
+        monkeypatch.setattr("exdex_runner.gui.prompt_dialog.PromptDialog", dialog)
+        monkeypatch.setattr("exdex_runner.cli.launch_ephemeral", run)
+        monkeypatch.setattr("exdex_runner.cli.execute_install_flow", install)
+        assert main_run([str(path)]) == int(action == "reject")
+        assert run.call_count == int(action == "run_standalone")
+        assert install.call_count == int(action == "install")
+        if action != "reject":
+            assert dialog.call_args.kwargs["file_path"] == path
+        else:
+            dialog.assert_not_called()
+    assert "application/x-msdownload" in WINDOWS_MIME_TYPES

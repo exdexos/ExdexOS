@@ -670,6 +670,10 @@ def main_run(argv: list[str] | None = None) -> int:
         print(f"exdex-run: file not found: {file_path}", file=sys.stderr)
         return 1
 
+    if file_path.suffix.lower() not in {".exe", ".msi"}:
+        print(f"exdex-run: expected an .exe or .msi file: {file_path}", file=sys.stderr)
+        return 1
+
     # Explicit target-prefix execution / installation
     if args.target_prefix:
         inspection = inspect_binary(file_path)

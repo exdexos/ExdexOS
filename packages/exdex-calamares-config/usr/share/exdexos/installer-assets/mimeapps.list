@@ -1,4 +1,5 @@
 [Default Applications]
+application/x-msdownload=exdex-runner.desktop
 application/x-ms-dos-executable=exdex-runner.desktop
 application/vnd.microsoft.portable-executable=exdex-runner.desktop
 application/x-msdos-program=exdex-runner.desktop

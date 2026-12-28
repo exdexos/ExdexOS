@@ -20,6 +20,7 @@ from exdex_runner.models import (
 from exdex_runner.paths import ExdexPaths
 
 WINDOWS_MIME_TYPES: tuple[str, ...] = (
+    "application/x-msdownload",
     "application/x-ms-dos-executable",
     "application/vnd.microsoft.portable-executable",
     "application/x-msdos-program",
